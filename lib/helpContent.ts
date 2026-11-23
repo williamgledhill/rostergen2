@@ -339,7 +339,8 @@ export const HELP_SECTIONS: HelpSection[] = [
             "**Fixed time:** each block lasts a set length, instead of filling the gap it's in.",
             "**Waiting for beforehand / Packing up:** adds a short block before or after it.",
             "**Waiting time can be covered:** if nobody is free for the waiting time, the person on a briefing or a must-be-manned task stays on that, and this still starts on time.",
-            "**Limit time in one go / Ideal time in one go:** the longest one person spends on it before moving to something else.",
+            "**Limit time in one go / Ideal time in one go:** the longest one person spends on it before moving to something else. For a must-be-manned task like Front Desk, Autofill swaps people over to keep to it, and only keeps someone on longer when nobody else is free.",
+            "**Keep away from the start and end of a shift:** for breaks, so nobody gets one in their first or last 45 minutes (or whatever you choose).",
             "**How often:** limits per person each day, in total each day, and how many people can be on it at once. Leave blank for no limit."
           ),
         ],
@@ -381,6 +382,37 @@ export const HELP_SECTIONS: HelpSection[] = [
             "With one task chosen, it goes beside every block of that task.",
             "With more than one, each person gets it once a day. Autofill keeps room beside the first one in the list that runs that day, moving it within its own time range if it needs to. Tasks that don't run that day, such as a weekday-only break on a Sunday, are skipped.",
             "Room is never kept at the cost of someone's break or a gap in must-be-manned cover. If it would be, it goes beside the next one with room, or is left out that day."
+          ),
+        ],
+      },
+      {
+        id: "sits-between",
+        title: "Make a task sit between others",
+        adminOnly: true,
+        body: [
+          text("Use this for something that should come between sitting tasks, such as a Survey between Front Desk stints, breaks and Emails/Admin."),
+          steps(
+            "Open the task and turn on **Sits between other tasks**.",
+            "Tick the tasks it can sit between. Either side can be any of them.",
+            "Choose **Preferred** or **Required**."
+          ),
+          list(
+            "**Preferred:** Autofill puts one of those tasks on both sides where it can, otherwise on one side. It moves the task within its own time range, and can swap a floor task beside it for Front Desk, to make that happen.",
+            "**Required:** Autofill only places it with one of those tasks on both sides. If there's no such spot for someone, they don't get it that day, and the Autofill note says so.",
+            "Either way, it never costs a break or leaves must-be-manned cover short."
+          ),
+          tip("Its own time range still applies, so to keep a Survey after 11am, set its time range to start at 11:00."),
+        ],
+      },
+      {
+        id: "breaks-shift-edges",
+        title: "Keep breaks away from the start and end of a shift",
+        adminOnly: true,
+        body: [
+          text("Open each break and turn on **Keep away from the start and end of a shift**, then choose how long, such as 45 minutes. Autofill then avoids giving someone a break just after they start or just before they finish."),
+          list(
+            "It's a preference. If the only other times would leave cover short, the break can still go nearer the edge.",
+            "If someone's shift doesn't leave room, the break goes as far from the edge as its time range allows. For example, with an afternoon break from 2:15pm and a shift ending at 2:30pm, it can't be 45 minutes before the end."
           ),
         ],
       },

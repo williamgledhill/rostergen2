@@ -112,6 +112,10 @@ model AppTaskTemplate {
   pairedPosition         String?
   /// Ids of the people who can do this task; empty or null means anyone.
   qualifiedPersonIds     Json?
+  /// Tasks autofill places this between (see TaskTemplate.betweenTaskIds).
+  betweenTaskIds         Json?
+  betweenRequired        Boolean  @default(false)
+  shiftEdgeMinutes       Int      @default(0)
   enabled                Boolean  @default(true)
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt

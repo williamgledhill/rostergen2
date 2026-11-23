@@ -20,7 +20,7 @@ import {
   type SchoolTourEntry,
 } from "@/lib/rosterTypes";
 import { SLOT_MINUTES, getTaskSegmentRows } from "@/lib/taskSegments";
-import { getPairedTaskIds, isQualifiedFor, isTourTemplate, type TaskTemplate } from "@/lib/taskTemplates";
+import { getBetweenTaskIds, getPairedTaskIds, isQualifiedFor, isTourTemplate, type TaskTemplate } from "@/lib/taskTemplates";
 import { PlacementBoard, rangesOverlap, type RowRange } from "./placementBoard";
 import { buildTemplateMeta, templateAppliesOnDay, windowEndAt, type RowWindow, type TemplateMeta } from "./templateMeta";
 
@@ -66,6 +66,7 @@ type PlacementCandidate = {
   empCount: number;
   totalCount: number;
   centerDistance: number;
+  edgePenalty: number;
   transitionPenalty: number;
   gapPenalty: number;
   rowRank: number;
@@ -97,11 +98,15 @@ function getRotatedRank(index: number, total: number, offset: number) {
   return (index - normalizedOffset + total) % total;
 }
 
-function compareCoverageAvailability(a: CoverageAvailability, b: CoverageAvailability) {
+/** Whether one placement leaves cover without anyone, or with fewer people to call on at its tightest. */
+function compareCoverageRisk(a: CoverageAvailability, b: CoverageAvailability) {
   if (a.blockedRows !== b.blockedRows) return a.blockedRows - b.blockedRows;
   if (a.tightestCoverage !== b.tightestCoverage) return b.tightestCoverage - a.tightestCoverage;
-  if (a.totalOptions !== b.totalOptions) return b.totalOptions - a.totalOptions;
   return 0;
+}
+
+function compareCoverageAvailability(a: CoverageAvailability, b: CoverageAvailability) {
+  return compareCoverageRisk(a, b) || b.totalOptions - a.totalOptions;
 }
 
 function rowsBetween(startRow: number, endRow: number) {
@@ -723,6 +728,20 @@ function buildRoster(
     return Math.abs(row - center);
   };
 
+  /**
+   * How far (in rows) a block reaches into the stretch at the start or end of the
+   * person's shift that the task asks to stay out of, e.g. a break in the first
+   * or last 45 minutes. 0 when it's clear of both, or the task doesn't mind.
+   */
+  const getShiftEdgePenalty = (meta: TemplateMeta, emp: RosterEmployee, range: RowRange) => {
+    const edgeRows = Math.ceil((Number(meta.template.shiftEdgeMinutes) || 0) / SLOT_MINUTES);
+    const window = getEmployeeWindow(emp);
+    if (edgeRows <= 0 || !window) return 0;
+    const intoStart = edgeRows - (range.startRow - window.startRow);
+    const intoEnd = edgeRows - (window.endRow - (range.startRow + range.span));
+    return Math.max(0, intoStart) + Math.max(0, intoEnd);
+  };
+
   /** Penalises leaving single-slot gaps that nothing useful could fill. */
   const getPlacementGapPenalty = (emp: RosterEmployee, col: number, range: RowRange) => {
     const employeeWindow = getEmployeeWindow(emp);
@@ -776,6 +795,7 @@ function buildRoster(
       empCount: board.getEmpCount(meta.id, emp.id),
       totalCount: board.getTotal(meta.id),
       centerDistance: getPlacementCenterDistance(meta, emp, row, span),
+      edgePenalty: getShiftEdgePenalty(meta, emp, range),
       transitionPenalty: getPlacementTransitionPenalty(meta, col, range),
       gapPenalty: getPlacementGapPenalty(emp, col, range),
       rowRank: getRowVariantRank(candidateRows, row),
@@ -791,6 +811,9 @@ function buildRoster(
       );
       if (tourDiff !== 0) return tourDiff;
     }
+    const riskDiff = compareCoverageRisk(a.coverageAvailability, b.coverageAvailability);
+    if (riskDiff !== 0) return riskDiff;
+    if (a.edgePenalty !== b.edgePenalty) return a.edgePenalty - b.edgePenalty;
     const coverageDiff = compareCoverageAvailability(a.coverageAvailability, b.coverageAvailability);
     if (coverageDiff !== 0) return coverageDiff;
     const futureDiff = compareFutureMinimumAvailability(a.futureAvailability, b.futureAvailability);
@@ -1014,6 +1037,7 @@ function buildRoster(
       const overlapEnd = Math.min(window.endRow, meta.window?.endRow ?? window.endRow);
       const latestStart = Math.max(overlapStart, overlapEnd - meta.span);
       const idealRow = overlapStart <= latestStart ? (overlapStart + latestStart) / 2 : overlapStart;
+      const edgeAt = (row: number) => getShiftEdgePenalty(meta, emp, { startRow: row, span: spanAt(meta, row) || meta.span });
       const peakAt = (row: number) => {
         const span = spanAt(meta, row);
         return span ? board.peakConcurrency(meta.id, { startRow: row, span }) : Number.POSITIVE_INFINITY;
@@ -1034,6 +1058,8 @@ function buildRoster(
           const peakA = peakAt(a);
           const peakB = peakAt(b);
           if (peakA !== peakB) return peakA - peakB;
+          const edgeDiff = edgeAt(a) - edgeAt(b);
+          if (edgeDiff !== 0) return edgeDiff;
           const variantDiff = getRowVariantRank(candidateRows, a) - getRowVariantRank(candidateRows, b);
           if (variantDiff !== 0) return variantDiff;
           const distanceDiff = Math.abs(a - idealRow) - Math.abs(b - idealRow);
@@ -1069,12 +1095,17 @@ function buildRoster(
           return {
             row,
             span,
+            edgePenalty: getShiftEdgePenalty(meta, emp, blockedRange),
             futureAvailability: getFutureMinimumAvailabilityCounts(emp, blockedRange, futureMinimumMetas),
             coverageAvailability: getCoverageAvailabilityStats(emp, blockedRange, coverageMetas),
           };
         })
         .filter((entry): entry is NonNullable<typeof entry> => !!entry)
         .sort((a, b) => {
+          const riskDiff = compareCoverageRisk(a.coverageAvailability, b.coverageAvailability);
+          if (riskDiff !== 0) return riskDiff;
+          // Away from the very start and end of the shift, where the task asks for that.
+          if (a.edgePenalty !== b.edgePenalty) return a.edgePenalty - b.edgePenalty;
           const coverageDiff = compareCoverageAvailability(a.coverageAvailability, b.coverageAvailability);
           if (coverageDiff !== 0) return coverageDiff;
           const futureDiff = compareFutureMinimumAvailability(a.futureAvailability, b.futureAvailability);
@@ -1356,6 +1387,7 @@ function buildRoster(
           )
           .sort(
             (a, b) =>
+              getShiftEdgePenalty(anchorMeta, emp, a.anchor) - getShiftEdgePenalty(anchorMeta, emp, b.anchor) ||
               Math.abs(a.anchor.startRow - task.startRow) - Math.abs(b.anchor.startRow - task.startRow) ||
               a.anchor.startRow - b.anchor.startRow
           );
@@ -1459,8 +1491,17 @@ function buildRoster(
         // Respect per-person limits and stint lengths when possible; otherwise fill anyway rather than leave a hole.
         let options = floorOptionsFor(emp, row, freeUntil, false);
         if (!options.length) options = floorOptionsFor(emp, row, freeUntil, true);
-        if (!options.length) options = floorOptionsFor(emp, row, freeUntil, true, true);
-        const picked = options.sort(compareFloorOptions)[0];
+        let compare = compareFloorOptions;
+        if (!options.length) {
+          options = floorOptionsFor(emp, row, freeUntil, true, true);
+          // Every option runs past its time in one go, so stretch a task nobody
+          // relies on (like Gallery) rather than a must-be-manned one (like Front Desk).
+          compare = (a, b) =>
+            Number(a.meta.mustManned) - Number(b.meta.mustManned) ||
+            Number(a.capped) - Number(b.capped) ||
+            compareFloorOptions(a, b);
+        }
+        const picked = options.sort(compare)[0];
         if (!picked) continue;
         placeTask(picked.meta, colOf(emp), row, picked.span, emp.id);
         floorRowsByEmp.set(emp.id, (floorRowsByEmp.get(emp.id) ?? 0) + picked.span);
@@ -1470,6 +1511,328 @@ function buildRoster(
       }
     }
   };
+
+  // ---- Pass 6: tidy up by swapping blocks ----
+  // Once the day is full, a few swaps can fix what placing one block at a time
+  // can't: a stint that ran past its time in one go, or a task placed away from
+  // the tasks it should sit between. A swap is only kept if every block it moves
+  // still fits all its rules, and cover is never lost.
+
+  const fillTemplateIds = new Set(fillTemplates.map((meta) => meta.id));
+  const metaById = new Map(templatesToSchedule.map((meta) => [meta.id, meta]));
+  const empIdAt = (col: number) => employeeByCol.get(col)!.id;
+  const countAs = (task: GridTask) => ({ templateId: task.type, empId: empIdAt(task.col) });
+
+  /** A floor block autofill placed that it may move: not locked, with nothing placed alongside it. */
+  const isMovableFloorBlock = (task: GridTask) =>
+    fillTemplateIds.has(task.type) && !isTaskLocked(task) && !pairedTasksByAnchor.get(task.id)?.length;
+
+  const taskAt = (col: number, row: number) =>
+    board.column(col).find((task) => row >= task.startRow && row < task.startRow + task.span) ?? null;
+
+  /**
+   * Cuts a movable floor block that runs across the row into two, so part of it
+   * can be swapped. Floor tasks have no set length, and pieces of the same task
+   * join up again at the end.
+   */
+  const splitBlockAt = (col: number, row: number) => {
+    const task = board
+      .column(col)
+      .find((entry) => entry.startRow < row && entry.startRow + entry.span > row && isMovableFloorBlock(entry));
+    if (!task || !metaById.get(task.type)?.allowShrink) return;
+    const { id: _id, ...rest } = task;
+    board.remove(task, countAs(task));
+    board.add({ ...rest, span: row - task.startRow }, countAs(task));
+    board.add({ ...rest, startRow: row, span: task.startRow + task.span - row }, countAs(task));
+  };
+
+  /** The blocks in the range, if every one is a movable floor block lying wholly inside it. */
+  const movableBlocksIn = (col: number, range: RowRange) => {
+    splitBlockAt(col, range.startRow);
+    splitBlockAt(col, range.startRow + range.span);
+    const blocks = board.column(col).filter((task) => rangesOverlap(range, task));
+    const movable = blocks.every(
+      (task) =>
+        isMovableFloorBlock(task) && task.startRow >= range.startRow && task.startRow + task.span <= range.startRow + range.span
+    );
+    return movable ? blocks : null;
+  };
+
+  type BlockMove = { task: GridTask; toCol: number; toRow: number };
+
+  /** Rows of the task's stints, in these columns, past its time in one go. */
+  const stintExcess = (cols: number[], type: string) => {
+    const limit = metaById.get(type)?.maxConsecutiveSpan ?? 0;
+    if (limit <= 0) return 0;
+    let excess = 0;
+    for (const col of cols) {
+      let runEnd = -1;
+      let runLength = 0;
+      for (const task of board.column(col).filter((entry) => entry.type === type)) {
+        runLength = task.startRow === runEnd ? runLength + task.span : task.span;
+        runEnd = task.startRow + task.span;
+        excess += Math.max(0, Math.min(task.span, runLength - limit));
+      }
+    }
+    return excess;
+  };
+
+  /** The block keeps to its task's rules where it now sits. */
+  const blockStillFits = (task: GridTask) => {
+    const meta = metaById.get(task.type);
+    const emp = employeeByCol.get(task.col);
+    if (!meta || !emp) return false;
+    const end = windowEndAt(meta, task.startRow);
+    return (
+      isQualified(meta, emp.id) &&
+      isWithinShift(emp, task) &&
+      end !== null &&
+      task.startRow + task.span <= end &&
+      board.conflictCount(task.col, task) === 1 &&
+      // Blocks of a task without a set length can be cut up, so only count those with one.
+      (meta.allowShrink || board.getEmpCount(meta.id, emp.id) <= meta.maxPerEmp) &&
+      !(Number.isFinite(meta.maxConcurrentPerTimeslot) && board.peakConcurrency(meta.id, task) > meta.maxConcurrentPerTimeslot)
+    );
+  };
+
+  /** Rows of must-be-manned cover nobody is on. */
+  const uncoveredCoverRows = () =>
+    coverageTemplates.reduce((sum, meta) => {
+      if (!meta.window || meta.hasFixedTimes) return sum;
+      return (
+        sum +
+        rowsBetween(meta.window.startRow, meta.window.endRow).filter(
+          (row) => windowEndAt(meta, row) !== null && !board.isTypeCoveredAt(meta.id, row)
+        ).length
+      );
+    }, 0);
+
+  // Tasks that should sit between others (like a survey between Front Desk and breaks).
+  const betweenMetas = templatesToSchedule
+    .map((meta) => ({ meta, ids: new Set(getBetweenTaskIds(meta.template)) }))
+    .filter((entry) => entry.ids.size > 0 && !entry.meta.hasFixedTimes);
+  const betweenIdsByType = new Map(betweenMetas.map((entry) => [entry.meta.id, entry.ids]));
+
+  /** How many sides of the block (0-2) touch one of the tasks it should sit between. */
+  const sidesBetween = (task: GridTask) => {
+    const ids = betweenIdsByType.get(task.type);
+    if (!ids) return 0;
+    const before = taskAt(task.col, task.startRow - 1);
+    const after = taskAt(task.col, task.startRow + task.span);
+    return Number(!!before && ids.has(before.type)) + Number(!!after && ids.has(after.type));
+  };
+
+  /** Sides of between-tasks touching their partners, across the columns. */
+  const betweenScore = (cols: number[]) =>
+    cols.reduce(
+      (sum, col) => sum + board.column(col).filter((task) => betweenIdsByType.has(task.type)).reduce((n, task) => n + sidesBetween(task), 0),
+      0
+    );
+
+  /**
+   * Makes the moves (a block may also change task on the way) if every moved
+   * block still fits and cover holds. Returns how to undo them, or null when
+   * they don't fit and nothing changed.
+   */
+  const applyMoves = (
+    moves: (BlockMove & { toType?: string })[],
+    /** Tasks whose stints mustn't run on past their time in one go any more than before. */
+    keepsStints: (type: string) => boolean = () => true
+  ) => {
+    const coverBefore = uncoveredCoverRows();
+    const cols = Array.from(new Set(moves.flatMap(({ task, toCol }) => [task.col, toCol])));
+    const types = Array.from(new Set(moves.flatMap(({ task, toType }) => [task.type, toType ?? task.type]))).filter(keepsStints);
+    const excessBefore = types.map((type) => stintExcess(cols, type));
+    moves.forEach(({ task }) => board.remove(task, countAs(task)));
+    const placed = moves.map(({ task, toCol, toRow, toType }) => {
+      const { id: _id, ...rest } = task;
+      const employeeId = empIdAt(toCol);
+      const type = toType ?? task.type;
+      const retyped = type !== task.type ? metaById.get(type) : null;
+      return board.add(
+        {
+          ...rest,
+          ...(retyped ? { type, label: retyped.template.name || type, color: retyped.template.color || colorForType(type) } : {}),
+          col: toCol,
+          startRow: toRow,
+          employeeId,
+        },
+        { templateId: type, empId: employeeId }
+      );
+    });
+    const undo = () => {
+      placed.forEach((task) => board.remove(task, countAs(task)));
+      moves.forEach(({ task }) => board.addExisting(task, countAs(task)));
+    };
+    // Cover holds, and no task's stints run on past their time in one go any more than before.
+    const fits =
+      placed.every(blockStillFits) &&
+      uncoveredCoverRows() <= coverBefore &&
+      types.every((type, index) => stintExcess(cols, type) <= excessBefore[index]);
+    if (!fits) {
+      undo();
+      return null;
+    }
+    return undo;
+  };
+
+  /** Tries the moves, keeping them only if they fit and `better` agrees. */
+  const trySwap = (moves: (BlockMove & { toType?: string })[], better: () => boolean) => {
+    const undo = applyMoves(moves);
+    if (!undo) return false;
+    if (better()) return true;
+    undo();
+    return false;
+  };
+
+  const allCols = employees.map(colOf);
+  /**
+   * Must-be-manned stints (like Front Desk) are held to their time in one go;
+   * others (like Gallery) may run a little over so a task can sit where it should.
+   */
+  const isMustMannedType = (type: string) => !!metaById.get(type)?.mustManned;
+
+  /**
+   * Shortens stints that ran past their time in one go by swapping part of one
+   * with whatever floor task someone else has at the same time.
+   */
+  const splitLongStints = () => {
+    for (const meta of fillTemplates) {
+      if (meta.maxConsecutiveSpan <= 0) continue;
+      for (const emp of employees) {
+        const col = colOf(emp);
+        const overLimit = () =>
+          board
+            .column(col)
+            .filter((task) => task.type === meta.id)
+            .reduce((sum, task) => sum + Math.max(0, board.consecutiveSpan(col, meta.id, task) - meta.maxConsecutiveSpan), 0);
+        for (const task of board.column(col).filter((entry) => entry.type === meta.id && isMovableFloorBlock(entry))) {
+          if (!board.column(col).includes(task)) continue;
+          if (board.consecutiveSpan(col, meta.id, task) <= meta.maxConsecutiveSpan) continue;
+          const overBefore = overLimit();
+          const scoreBefore = betweenScore(allCols);
+          for (const other of [...employees].sort(compareRotation)) {
+            if (other.id === emp.id) continue;
+            const otherCol = colOf(other);
+            const theirs = movableBlocksIn(otherCol, task);
+            if (!theirs || theirs.some((block) => block.type === meta.id)) continue;
+            const moves = [
+              { task, toCol: otherCol, toRow: task.startRow },
+              ...theirs.map((block) => ({ task: block, toCol: col, toRow: block.startRow })),
+            ];
+            if (trySwap(moves, () => overLimit() < overBefore && betweenScore(allCols) >= scoreBefore)) break;
+          }
+        }
+      }
+    }
+  };
+
+  /**
+   * Puts one of the task's partners on each side of it where there isn't one:
+   * the floor block beside it becomes a partner floor task (like Front Desk)
+   * if there's room on that, or swaps with someone on one at the same time.
+   */
+  const fillSidesWithPartners = (task: GridTask) => {
+    const ids = betweenIdsByType.get(task.type)!;
+    const partnerFloorTypes = fillTemplates.filter((meta) => ids.has(meta.id)).map((meta) => meta.id);
+    const undos: (() => void)[] = [];
+    for (const row of [task.startRow - 1, task.startRow + task.span]) {
+      // Only the slot right beside it needs to change.
+      splitBlockAt(task.col, row);
+      splitBlockAt(task.col, row + 1);
+      const beside = taskAt(task.col, row);
+      if (!beside || ids.has(beside.type) || !isMovableFloorBlock(beside)) continue;
+      const scoreBefore = betweenScore(allCols);
+      const better = () => betweenScore(allCols) > scoreBefore;
+      let done = false;
+      for (const type of partnerFloorTypes) {
+        const undo = applyMoves([{ task: beside, toCol: beside.col, toRow: beside.startRow, toType: type }], isMustMannedType);
+        if (!undo) continue;
+        if (better()) {
+          undos.push(undo);
+          done = true;
+          break;
+        }
+        undo();
+      }
+      if (done) continue;
+      for (const other of [...employees].sort(compareRotation)) {
+        const otherCol = colOf(other);
+        if (otherCol === task.col) continue;
+        const theirs = movableBlocksIn(otherCol, beside);
+        if (!theirs || !theirs.some((block) => ids.has(block.type))) continue;
+        const undo = applyMoves(
+          [
+            { task: beside, toCol: otherCol, toRow: beside.startRow },
+            ...theirs.map((block) => ({ task: block, toCol: task.col, toRow: block.startRow })),
+          ],
+          isMustMannedType
+        );
+        if (!undo) continue;
+        if (better()) {
+          undos.push(undo);
+          break;
+        }
+        undo();
+      }
+    }
+    return undos;
+  };
+
+  /**
+   * Gets each task that should sit between others (like a survey between Front
+   * Desk stints and breaks) touching them on as many sides as possible: first
+   * where it is, then by moving it within the same person's day, swapping places
+   * with the floor tasks there. Where that's required and no spot touches on
+   * both sides, the task is left out.
+   */
+  const placeBetweenPartners = () => {
+    for (const { meta } of betweenMetas) {
+      for (const emp of employees) {
+        const col = colOf(emp);
+        for (const original of board.column(col).filter((entry) => entry.type === meta.id && !isTaskLocked(entry))) {
+          if (pairedTasksByAnchor.get(original.id)?.length) continue;
+          fillSidesWithPartners(original);
+          let current = original;
+          let bestScore = betweenScore(allCols);
+          const startRows = meta.windows
+            .flatMap((window) => rowsBetween(window.startRow, window.endRow - current.span + 1))
+            .filter((row) => Math.abs(row - original.startRow) >= original.span)
+            .filter((row) => isWithinShift(emp, { startRow: row, span: original.span }))
+            .sort((a, b) => Math.abs(a - original.startRow) - Math.abs(b - original.startRow) || a - b);
+          for (const row of startRows) {
+            if (sidesBetween(current) === 2) break;
+            const blocks = movableBlocksIn(col, { startRow: row, span: current.span });
+            if (!blocks) continue;
+            const fromRow = current.startRow;
+            const undoMove = applyMoves(
+              [
+                { task: current, toCol: col, toRow: row },
+                ...blocks.map((block) => ({ task: block, toCol: col, toRow: block.startRow - row + fromRow })),
+              ],
+              isMustMannedType
+            );
+            if (!undoMove) continue;
+            const moved = taskAt(col, row)!;
+            const undoSides = fillSidesWithPartners(moved);
+            const score = betweenScore(allCols);
+            if (score > bestScore) {
+              current = moved;
+              bestScore = score;
+            } else {
+              undoSides.reverse().forEach((undo) => undo());
+              undoMove();
+            }
+          }
+          if (meta.template.betweenRequired && sidesBetween(current) < 2) {
+            board.remove(current, countAs(current));
+            leftOutBetween.push(`${meta.template.name}: ${emp.name}`);
+          }
+        }
+      }
+    }
+  };
+  const leftOutBetween: string[] = [];
 
   // ---- Run the passes ----
 
@@ -1505,6 +1868,13 @@ function buildRoster(
   // Again, for partners placed since (like a task that takes priority).
   placeEitherPairedTasks();
   spreadFloorTime();
+  splitLongStints();
+  if (betweenMetas.length) {
+    placeBetweenPartners();
+    // Fill any time a left-out task freed up, then tidy stints the moves made.
+    spreadFloorTime();
+    splitLongStints();
+  }
 
   // ---- Report what couldn't be placed ----
 
@@ -1555,6 +1925,9 @@ function buildRoster(
   if (unmetMinimums.length) {
     messages.push(`Autofill could not place required tasks for: ${unmetMinimums.join(", ")}`);
   }
+  if (leftOutBetween.length) {
+    messages.push(`No spot between the tasks they must sit between, so left out: ${leftOutBetween.join(", ")}`);
+  }
   if (unmetCoverage.length) {
     messages.push(`Autofill could not fully man: ${unmetCoverage.join(", ")}`);
   }
@@ -1572,7 +1945,7 @@ function buildRoster(
     },
     // Anything left out counts as much as an hour without cover.
     problems:
-      uncoveredRows + 4 * (unmetMinimums.length + protectedTaskFailures.length + importedSchoolTourFailures.length),
+      uncoveredRows + 4 * (unmetMinimums.length + leftOutBetween.length + protectedTaskFailures.length + importedSchoolTourFailures.length),
     closeTours: employees.reduce((sum, emp) => {
       const tours = board
         .column(colOf(emp))

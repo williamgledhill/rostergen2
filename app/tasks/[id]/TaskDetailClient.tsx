@@ -17,6 +17,7 @@ import {
   TASK_TEMPLATE_REFRESH_STORAGE_KEY,
   TOUR_CATEGORY,
   TOUR_WAITING_MINUTES,
+  getBetweenTaskIds,
   getPairedTaskIds,
   isFloorTemplate,
   isTourTemplate,
@@ -374,6 +375,8 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
   const timesByDay: TimesByDay = asRecord(task.regularTimesByDay);
   const kindLabel = isTour ? "tour" : "task";
   const pairedIds = getPairedTaskIds(task);
+  const betweenIds = getBetweenTaskIds(task);
+  const shiftEdgeMinutes = Number(task.shiftEdgeMinutes) || 0;
   const qualifiedIds = task.qualifiedPersonIds ?? [];
   const restricted = qualifiedIds.length > 0;
   const peopleById = new Map((people ?? []).map((person) => [person.id, person]));
@@ -614,6 +617,93 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
                   : "It goes beside every block of that task."}{" "}
                 It lasts its fixed time, or its ideal time in one go if it has no fixed time.
               </p>
+            </SettingRow>
+            <SettingRow
+              id="sits-between"
+              label="Sits between other tasks"
+              description="Autofill places this with one of these tasks straight before it and one straight after, for the same person. For example, a survey between Front Desk stints and breaks."
+              checked={betweenIds.length > 0}
+              onChange={(checked) =>
+                updateTask(
+                  checked
+                    ? { betweenTaskIds: otherTasks[0] ? [otherTasks[0].id] : [], betweenRequired: false }
+                    : { betweenTaskIds: [], betweenRequired: false }
+                )
+              }
+            >
+              <div
+                className="inline-flex rounded-[var(--radius-md)] border border-[var(--border-strong)] p-0.5"
+                role="radiogroup"
+                aria-label="How strictly"
+              >
+                {([
+                  { label: "Preferred", required: false },
+                  { label: "Required", required: true },
+                ] as const).map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={!!task.betweenRequired === option.required}
+                    onClick={() => updateTask({ betweenRequired: option.required })}
+                    className={`h-8 rounded-[6px] px-4 text-[13.5px] font-medium transition-colors ${
+                      !!task.betweenRequired === option.required
+                        ? "bg-[var(--accent)] text-white"
+                        : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <fieldset className="mt-3">
+                <legend className="mb-1.5 text-[12.5px] font-medium text-[var(--text-muted)]">Tasks it sits between</legend>
+                <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
+                  {otherTasks.map((entry) => (
+                    <label key={entry.id} className="flex items-center gap-2.5 text-[14px]">
+                      <input
+                        type="checkbox"
+                        checked={betweenIds.includes(entry.id)}
+                        onChange={(event) =>
+                          updateTask({
+                            betweenTaskIds: event.target.checked
+                              ? [...betweenIds, entry.id]
+                              : betweenIds.filter((betweenId) => betweenId !== entry.id),
+                          })
+                        }
+                      />
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-[3px] ring-1 ring-inset ring-black/10"
+                        style={{ backgroundColor: entry.color || "#fff" }}
+                        aria-hidden="true"
+                      />
+                      {entry.name}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <p className="mt-2 text-[13px] text-[var(--text-muted)]">
+                {task.betweenRequired
+                  ? "Autofill only places it with one of these on both sides. If there's no such spot for someone, they don't get it that day, and Autofill says so."
+                  : "Autofill places it with one of these on both sides where it can, otherwise on one side. It never costs a break or a gap in cover."}
+              </p>
+            </SettingRow>
+            <SettingRow
+              id="shift-edge"
+              label="Keep away from the start and end of a shift"
+              description="Autofill avoids placing this right after someone starts or right before they finish, like a break in someone's first or last 45 minutes. If the only other times would leave cover short, it may still go there."
+              checked={shiftEdgeMinutes > 0}
+              onChange={(checked) => updateTask({ shiftEdgeMinutes: checked ? shiftEdgeMinutes || 45 : 0 })}
+            >
+              <div className="flex items-center gap-2 text-[14px]">
+                <span className="text-[var(--text-muted)]">At least</span>
+                <MinutesSelect
+                  id="shift-edge-minutes"
+                  value={shiftEdgeMinutes || 45}
+                  onChange={(minutes) => updateTask({ shiftEdgeMinutes: minutes })}
+                />
+                <span className="text-[var(--text-muted)]">from each end</span>
+              </div>
             </SettingRow>
           </RuleGroup>
 

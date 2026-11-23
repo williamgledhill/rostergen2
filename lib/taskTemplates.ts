@@ -39,6 +39,12 @@ export type TaskTemplate = {
   schoolTourImportTarget?: boolean;
   /** People autofill may give this to. Empty means anyone can do it. */
   qualifiedPersonIds?: string[];
+  /** Tasks autofill places this between, like a survey between Front Desk stints and breaks. */
+  betweenTaskIds?: string[];
+  /** Only place it between those tasks (left out if there's no such spot), rather than just preferring to. */
+  betweenRequired?: boolean;
+  /** Autofill keeps it at least this long after the start and before the end of a shift, where it can. */
+  shiftEdgeMinutes?: number;
   enabled?: boolean;
 };
 
@@ -75,6 +81,12 @@ export function isFloorTemplate(template: TaskTemplate) {
 export function isQualifiedFor(template: Pick<TaskTemplate, "qualifiedPersonIds">, personId: string | number) {
   const ids = template.qualifiedPersonIds ?? [];
   return ids.length === 0 || ids.includes(String(personId));
+}
+
+/** The tasks this one is placed between. */
+export function getBetweenTaskIds(template: Pick<TaskTemplate, "id" | "betweenTaskIds">) {
+  const ids = Array.isArray(template.betweenTaskIds) ? template.betweenTaskIds : [];
+  return Array.from(new Set(ids.filter((id) => typeof id === "string" && id && id !== template.id)));
 }
 
 /** The tasks this one goes with, in order of preference. */

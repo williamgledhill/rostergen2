@@ -1,7 +1,7 @@
 import { AppDayOfWeek } from "@prisma/client";
 import { prisma } from "./prisma";
 import { ensureAppPersistenceSeeded } from "./appPersistenceSeed";
-import { defaultTaskTemplates, getPairedTaskIds, isTourTemplate, TaskTemplate, slugifyName, TOUR_WAITING_MINUTES } from "./taskTemplates";
+import { defaultTaskTemplates, getBetweenTaskIds, getPairedTaskIds, isTourTemplate, TaskTemplate, slugifyName, TOUR_WAITING_MINUTES } from "./taskTemplates";
 import { unstable_cache } from "next/cache";
 import { CACHE_TAGS } from "./cacheTags";
 import { runtimeSeedEnabled } from "./runtimeSeed";
@@ -59,6 +59,8 @@ function applyDefaults(t: TaskTemplate): TaskTemplate {
     pairedWithTaskId: typeof t.pairedWithTaskId === "string" ? t.pairedWithTaskId : "",
     pairedWithTaskIds: Array.isArray(t.pairedWithTaskIds) ? t.pairedWithTaskIds : [],
   });
+  const betweenTaskIds = getBetweenTaskIds({ id: t.id, betweenTaskIds: t.betweenTaskIds });
+  const shiftEdgeMinutes = Number.isFinite(t.shiftEdgeMinutes) ? Math.max(0, Number(t.shiftEdgeMinutes)) : 0;
   const qualifiedPersonIds = Array.isArray(t.qualifiedPersonIds)
     ? Array.from(new Set(t.qualifiedPersonIds.filter((id): id is string => typeof id === "string" && id.length > 0)))
     : [];
@@ -95,6 +97,9 @@ function applyDefaults(t: TaskTemplate): TaskTemplate {
     pairedWithTaskIds,
     pairedPosition: t.pairedPosition === "before" ? "before" : "after",
     qualifiedPersonIds,
+    betweenTaskIds,
+    betweenRequired: betweenTaskIds.length > 0 && t.betweenRequired === true,
+    shiftEdgeMinutes,
     enabled,
   };
 }
@@ -138,6 +143,9 @@ export function toTemplateCreateInput(template: TaskTemplate) {
     pairedWithTaskIds: getPairedTaskIds(template),
     pairedPosition: template.pairedPosition || null,
     qualifiedPersonIds: template.qualifiedPersonIds || [],
+    betweenTaskIds: getBetweenTaskIds(template),
+    betweenRequired: Boolean(template.betweenRequired),
+    shiftEdgeMinutes: Number.isFinite(template.shiftEdgeMinutes) ? Number(template.shiftEdgeMinutes) : 0,
     enabled: template.enabled !== false,
   };
 }
@@ -258,6 +266,9 @@ export function mapLegacyTemplate(record: any): TaskTemplate {
     pairedWithTaskIds: Array.isArray(record.pairedWithTaskIds) ? record.pairedWithTaskIds : [],
     pairedPosition: record.pairedPosition || undefined,
     qualifiedPersonIds: Array.isArray(record.qualifiedPersonIds) ? record.qualifiedPersonIds : [],
+    betweenTaskIds: Array.isArray(record.betweenTaskIds) ? record.betweenTaskIds : [],
+    betweenRequired: record.betweenRequired === true,
+    shiftEdgeMinutes: Number.isFinite(record.shiftEdgeMinutes) ? record.shiftEdgeMinutes : 0,
     enabled: record.enabled,
   });
 }
@@ -323,6 +334,9 @@ function mapTemplate(record: any): TaskTemplate {
     pairedWithTaskIds: Array.isArray(record.pairedWithTaskIds) ? record.pairedWithTaskIds : [],
     pairedPosition: record.pairedPosition || undefined,
     qualifiedPersonIds: Array.isArray(record.qualifiedPersonIds) ? record.qualifiedPersonIds : [],
+    betweenTaskIds: Array.isArray(record.betweenTaskIds) ? record.betweenTaskIds : [],
+    betweenRequired: record.betweenRequired === true,
+    shiftEdgeMinutes: Number.isFinite(record.shiftEdgeMinutes) ? record.shiftEdgeMinutes : 0,
     enabled: record.enabled,
   });
 }
@@ -503,6 +517,11 @@ export async function updateTaskTemplate(
           : {}),
         ...(input.pairedPosition !== undefined ? { pairedPosition: input.pairedPosition } : {}),
         ...(input.qualifiedPersonIds !== undefined ? { qualifiedPersonIds: input.qualifiedPersonIds } : {}),
+        ...(input.betweenTaskIds !== undefined
+          ? { betweenTaskIds: getBetweenTaskIds({ id, betweenTaskIds: input.betweenTaskIds }) }
+          : {}),
+        ...(input.betweenRequired !== undefined ? { betweenRequired: input.betweenRequired } : {}),
+        ...(input.shiftEdgeMinutes !== undefined ? { shiftEdgeMinutes: input.shiftEdgeMinutes } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
       },
     });

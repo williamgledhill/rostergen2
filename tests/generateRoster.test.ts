@@ -818,4 +818,108 @@ describe("generateAutofillRoster", () => {
     // Two hours apart: whoever takes two tours gets the 10:00 and the 14:00.
     for (const gap of shortestGaps(120)) expect(gap).toBeGreaterThanOrEqual(8);
   });
+
+  describe("shift edges, stints and sitting between", () => {
+    const VARIANTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const timeline = createRosterTimeline("09:00", "17:00");
+    const rowOf = (time: string) => timeline.rowFromTime(time)!;
+    const desk = template({ id: "desk", mustManned: true, maxConsecutiveMinutes: 30, maxConcurrentPerTimeslot: 2 });
+    const gallery = template({ id: "gallery", maxConsecutiveMinutes: 30 });
+
+    /** Each person's longest unbroken run of the task, in rows. */
+    const longestRun = (tasks: GridTask[], type: string) => {
+      let longest = 0;
+      for (const col of new Set(tasks.map((t) => t.col))) {
+        let run = 0;
+        let end = -1;
+        for (const t of tasks.filter((x) => x.col === col && x.type === type).sort((a, b) => a.startRow - b.startRow)) {
+          run = t.startRow === end ? run + t.span : t.span;
+          end = t.startRow + t.span;
+          longest = Math.max(longest, run);
+        }
+      }
+      return longest;
+    };
+    const typeAt = (tasks: GridTask[], col: number, row: number) =>
+      tasks.find((t) => t.col === col && row >= t.startRow && row < t.startRow + t.span)?.type;
+
+    it("keeps breaks away from the start and end of a shift when the task asks", () => {
+      const people = [person("1", "09:00", "17:00"), person("2", "10:00", "15:30"), person("3", "09:00", "14:00")];
+      for (const variant of VARIANTS) {
+        const { tasks } = run({
+          people,
+          variant,
+          templates: [
+            template({ id: "break", durationMinutes: 15, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, maxConcurrentPerTimeslot: 1, shiftEdgeMinutes: 45 }),
+            desk,
+            gallery,
+          ],
+        });
+        for (const p of people) {
+          const day = p.schedule.Wed;
+          const [mine] = tasks.filter((t) => t.employeeId === p.id && t.type === "break");
+          expect(mine).toBeDefined();
+          expect(mine.startRow).toBeGreaterThanOrEqual(rowOf(day.start) + 3);
+          expect(mine.startRow + mine.span).toBeLessThanOrEqual(rowOf(day.end) - 3);
+        }
+      }
+    });
+
+    it("keeps Front Desk stints to their time in one go when someone else can take over", () => {
+      const people = [person("1"), person("2"), person("3"), person("4")];
+      const tour = { mustManned: true, overwriteExistingTasks: true, durationMinutes: 45, waitingMinutes: 15, category: "Tours" };
+      for (const variant of VARIANTS) {
+        const { tasks, notice } = run({
+          people,
+          variant,
+          templates: [
+            template({ id: "public", ...tour, regularTimes: ["10:30", "11:30", "13:00", "14:00"] }),
+            template({ id: "lunch", durationMinutes: 30, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, maxConcurrentPerTimeslot: 2, regularDayWindows: { Wed: { start: "12:00", end: "14:00" } } }),
+            desk,
+            gallery,
+          ],
+        });
+        expect(notice).toBeNull();
+        expect(longestRun(tasks, "desk")).toBeLessThanOrEqual(2);
+      }
+    });
+
+    it("places a task between the tasks it should sit between", () => {
+      const people = [person("1"), person("2"), person("3"), person("4")];
+      for (const variant of VARIANTS) {
+        const { tasks, notice } = run({
+          people,
+          variant,
+          templates: [
+            template({ id: "break", durationMinutes: 15, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, maxConcurrentPerTimeslot: 2, regularDayWindows: { Wed: { start: "10:00", end: "15:00" } } }),
+            template({ id: "survey", durationMinutes: 30, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, regularDayWindows: { Wed: { start: "11:00", end: "16:00" } }, betweenTaskIds: ["desk", "break"] }),
+            desk,
+            gallery,
+          ],
+        });
+        expect(notice).toBeNull();
+        const surveys = tasks.filter((t) => t.type === "survey");
+        expect(surveys).toHaveLength(people.length);
+        for (const survey of surveys) {
+          expect(["desk", "break"]).toContain(typeAt(tasks, survey.col, survey.startRow - 1));
+          expect(["desk", "break"]).toContain(typeAt(tasks, survey.col, survey.startRow + survey.span));
+        }
+        expect(longestRun(tasks, "desk")).toBeLessThanOrEqual(2);
+        expect(overlapsInSameColumn(tasks)).toBe(false);
+      }
+    });
+
+    it("leaves a task out and says so when it must sit between others and can't", () => {
+      const { tasks, notice } = run({
+        templates: [
+          template({ id: "survey", durationMinutes: 30, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, betweenTaskIds: ["break"], betweenRequired: true }),
+          gallery,
+        ],
+      });
+      expect(tasks.some((t) => t.type === "survey")).toBe(false);
+      expect(notice?.messages.join(" ")).toContain("No spot between the tasks they must sit between, so left out: survey: Person 1, survey: Person 2, survey: Person 3");
+      // The freed time is filled rather than left empty.
+      expect(rowsCoveredBy(tasks, "gallery").size).toBe(timeline.maxRowEx - 2);
+    });
+  });
 });
