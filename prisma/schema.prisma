@@ -116,6 +116,13 @@ model AppTaskTemplate {
   betweenTaskIds         Json?
   betweenRequired        Boolean  @default(false)
   shiftEdgeMinutes       Int      @default(0)
+  shiftEdgeRequired      Boolean  @default(false)
+  /// "both", "after" or "before" (see TaskTemplate.betweenSide).
+  betweenSide            String?
+  orderByShiftStart      Boolean  @default(false)
+  minConsecutiveMinutes  Int      @default(0)
+  /// Null for tasks saved before the switch existed: worked out from the other rules.
+  floorTask              Boolean?
   enabled                Boolean  @default(true)
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
@@ -218,6 +225,18 @@ model AppSettingsDayHours {
 
   @@unique([settingsId, dayOfWeek])
   @@index([settingsId])
+}
+
+/// Notes and pre-entered tasks for a day, kept apart from the roster so they can
+/// be added before the roster is made.
+model AppDayPlan {
+  /// The day, as YYYY-MM-DD.
+  date      String   @id
+  notes     String   @default("")
+  /// Tasks set for particular people that day (see PlannedTask).
+  items     Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model AppRosterEmployee {

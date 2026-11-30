@@ -21,9 +21,9 @@ const input: RosterExportInput = {
   notes: ["School Tour 1: 9:30 Perth College (25 students)"],
 };
 
-async function readBack() {
+async function readBack(overrides: Partial<RosterExportInput> = {}) {
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load((await buildRosterWorkbook(input)) as ArrayBuffer);
+  await workbook.xlsx.load((await buildRosterWorkbook({ ...input, ...overrides })) as ArrayBuffer);
   return workbook.worksheets[0];
 }
 
@@ -31,33 +31,48 @@ describe("buildRosterWorkbook", () => {
   it("puts names and hours across the top and half-hour times down the side", async () => {
     const sheet = await readBack();
     expect(sheet.name).toBe("Wednesday 30 September");
-    expect(sheet.getCell("C1").value).toBe("Claire & <Jo>");
-    expect(sheet.getCell("C2").value).toBe("9:00-11:00");
-    expect(sheet.getCell("A3").value).toBe("9:00-9:30");
-    expect(sheet.getCell("A5").value).toBe("9:30-10:00");
-    expect(sheet.getCell("A4").isMerged).toBe(true);
+    expect(sheet.getCell("C2").value).toBe("Claire & <Jo>");
+    expect(sheet.getCell("C3").value).toBe("9:00-11:00");
+    expect(sheet.getCell("A4").value).toBe("9:00-9:30");
+    expect(sheet.getCell("A6").value).toBe("9:30-10:00");
+    expect(sheet.getCell("A5").isMerged).toBe(true);
   });
 
   it("draws each task as a coloured, bordered block with its name at the top", async () => {
     const sheet = await readBack();
-    const desk = sheet.getCell("C3");
+    const desk = sheet.getCell("C4");
     expect(desk.value).toBe("Front Desk");
-    expect(sheet.getCell("C4").isMerged).toBe(true);
+    expect(sheet.getCell("C5").isMerged).toBe(true);
     expect(desk.fill).toMatchObject({ pattern: "solid", fgColor: { argb: "FFFFFF00" } });
     expect(desk.border?.top?.style).toBe("thin");
     expect(desk.alignment?.vertical).toBe("top");
 
-    expect(sheet.getCell("D7").value).toBe("Waiting for tour");
-    expect(sheet.getCell("D8").value).toBe("Public Tour");
-    expect(sheet.getCell("D8").fill).toMatchObject({ fgColor: { argb: "FF9DC3E6" } });
+    expect(sheet.getCell("D8").value).toBe("Waiting for tour");
+    expect(sheet.getCell("D9").value).toBe("Public Tour");
+    expect(sheet.getCell("D9").fill).toMatchObject({ fgColor: { argb: "FF9DC3E6" } });
   });
 
   it("leaves time outside tasks blank and adds the school tour key underneath", async () => {
     const sheet = await readBack();
-    expect(sheet.getCell("D3").value).toBeNull();
-    expect(sheet.getCell("D3").border).toBeUndefined();
-    const key = sheet.getRow(12).getCell(1).value;
+    expect(sheet.getCell("D4").value).toBeNull();
+    expect(sheet.getCell("D4").border).toBeUndefined();
+    const key = sheet.getRow(13).getCell(1).value;
     expect(key).toBe("School Tour 1: 9:30 Perth College (25 students)");
+  });
+
+  it("heads the sheet with the day and prints the day's notes under the roster", async () => {
+    let sheet = await readBack();
+    expect(sheet.getCell("A1").value).toBe("Wednesday 30 September");
+    expect(sheet.getCell("A1").font?.bold).toBe(true);
+    sheet = await readBack({ dayNotes: ["Leigh in meetings all morning", "Coffee cart from 2pm"] });
+    // The roster itself doesn't move.
+    expect(sheet.getCell("C2").value).toBe("Claire & <Jo>");
+    expect(sheet.getCell("C4").value).toBe("Front Desk");
+    // Times run to row 11; after a gap come the notes, then the school tour key.
+    expect(sheet.getCell("A13").value).toBe("Notes");
+    expect(sheet.getCell("A14").value).toBe("Leigh in meetings all morning");
+    expect(sheet.getCell("A15").value).toBe("Coffee cart from 2pm");
+    expect(sheet.getCell("A17").value).toBe("School Tour 1: 9:30 Perth College (25 students)");
   });
 
   it("sanitizes worksheet names to valid Excel sheet names", () => {

@@ -4,6 +4,8 @@ import { prisma } from "./prisma";
 import { formatFullDay, parseLocalId } from "./dateUtils";
 import type { Person } from "./people";
 import { loadPeople, mapLegacyPerson, scheduleRowsForPerson } from "./peopleStore";
+import { normalizeDayPlan, type DayPlan } from "./dayPlanTypes";
+import { loadAllDayPlans } from "./dayPlans";
 import { mapRosterRecord, toRosterEmployeeRows, toRosterTaskRows } from "./rosters";
 import { loadSettings, normalizeHoursByDay, normalizeUpcomingDays, toDayHourRows } from "./settings";
 import { normalizeMinTourGapMinutes, type AppSettings } from "./settingsDefaults";
@@ -47,6 +49,8 @@ export type BackupData = {
   taskTemplates: TaskTemplate[];
   settings: AppSettings;
   rosters: BackupRoster[];
+  /** Notes and pre-entered tasks for each day; missing from backups made before they existed. */
+  dayPlans: DayPlan[];
 };
 
 export type BackupSummary = { people: number; taskTemplates: number; rosters: number };
@@ -81,6 +85,10 @@ const backupFileSchema = z.object({
       )
     )
     .max(20000),
+  dayPlans: z
+    .array(looseRecord.and(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })))
+    .max(20000)
+    .optional(),
 });
 
 /** Checks a backup file and tidies it into the shape restore expects. Throws if it isn't one. */
@@ -124,6 +132,7 @@ export function parseBackupData(input: unknown): BackupData {
         tasks: roster.tasks,
       };
     }),
+    dayPlans: (data.dayPlans ?? []).map((plan: any) => normalizeDayPlan(plan.date, plan)),
   };
 }
 
@@ -133,7 +142,7 @@ export function summarizeBackup(data: BackupData): BackupSummary {
 
 /** Reads the current data straight from the database, skipping every cache. */
 export async function collectBackupData(): Promise<BackupData> {
-  const [people, taskTemplates, settings, rosterRecords] = await Promise.all([
+  const [people, taskTemplates, settings, rosterRecords, dayPlans] = await Promise.all([
     loadPeople(),
     loadTaskTemplates(),
     loadSettings(),
@@ -142,6 +151,7 @@ export async function collectBackupData(): Promise<BackupData> {
       include: { rosterEmployees: true, rosterTasks: true },
       relationLoadStrategy: "join",
     }),
+    loadAllDayPlans(),
   ]);
 
   const rosters = rosterRecords.map(mapRosterRecord).map(
@@ -167,6 +177,7 @@ export async function collectBackupData(): Promise<BackupData> {
     taskTemplates,
     settings,
     rosters,
+    dayPlans,
   };
 }
 
@@ -262,6 +273,7 @@ export async function restoreBackup(actor: Actor, data: BackupData, source: { ba
   await prisma.$transaction(
     async (tx) => {
       await tx.appRoster.deleteMany();
+      await tx.appDayPlan.deleteMany();
       await tx.appTaskTemplate.deleteMany();
       await tx.appPerson.deleteMany();
       await tx.appSettings.deleteMany();
@@ -324,6 +336,12 @@ export async function restoreBackup(actor: Actor, data: BackupData, source: { ba
         const taskRows = data.rosters.flatMap((roster) => toRosterTaskRows(roster.id, roster.tasks));
         if (employeeRows.length) await tx.appRosterEmployee.createMany({ data: employeeRows });
         if (taskRows.length) await tx.appRosterTask.createMany({ data: taskRows });
+      }
+
+      if (data.dayPlans.length) {
+        await tx.appDayPlan.createMany({
+          data: data.dayPlans.map((plan) => ({ date: plan.date, notes: plan.notes, items: plan.items as never })),
+        });
       }
 
       await recordAudit(tx, actor, "backup.restored", null, {

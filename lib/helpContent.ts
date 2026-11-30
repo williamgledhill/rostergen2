@@ -169,6 +169,19 @@ export const HELP_SECTIONS: HelpSection[] = [
         ],
       },
       {
+        id: "day-notes",
+        title: "Notes and planned tasks for the day",
+        body: [
+          text("Under the roster, **Notes and planned tasks** holds anything particular to that day. You can fill it in before the day, even before the roster is made: go to the date and add them."),
+          list(
+            "**Notes for the day** print at the bottom of the exported roster, so they go out with it.",
+            "**Planned tasks** are set for one person, such as Leigh's 10am meeting or three hours of study. Choose the person, the task (or **Other** and type a name), and the times, then press **Add**.",
+            "Planned tasks go on the roster as locked blocks, so Autofill works around them. Removing one from the list takes it off the roster.",
+            "If the person isn't on that day's roster, the task waits until they're added."
+          ),
+        ],
+      },
+      {
         id: "zoom-reset",
         title: "Zoom, and start the day again",
         body: [
@@ -190,7 +203,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         id: "export",
         title: "Print or share a roster",
         body: [
-          text("Press **Export** to download the day as an Excel file, laid out like the printed roster. Open it to print it or send it on."),
+          text("Press **Export** to download the day as an Excel file, laid out like the printed roster, with the day and date as a heading and the day's notes at the bottom. Open it to print it or send it on."),
         ],
       },
     ],
@@ -340,6 +353,9 @@ export const HELP_SECTIONS: HelpSection[] = [
             "**Waiting for beforehand / Packing up:** adds a short block before or after it.",
             "**Waiting time can be covered:** if nobody is free for the waiting time, the person on a briefing or a must-be-manned task stays on that, and this still starts on time.",
             "**Limit time in one go / Ideal time in one go:** the longest one person spends on it before moving to something else. For a must-be-manned task like Front Desk, Autofill swaps people over to keep to it, and only keeps someone on longer when nobody else is free.",
+            "**Shortest time in one go:** once someone starts it, they stay on it at least this long, so there are no 15-minute scraps. Where a gap would leave one, Autofill makes a neighbouring stint 15 minutes longer instead, or swaps with someone. A gap of just 15 minutes between two fixed things (say, a tour and a break) still gets a short one.",
+            "**Floor task:** Autofill uses it to fill spare time (see below).",
+            "**Earlier starters go first:** for a once-a-day task like lunch, people who start earlier get theirs earlier.",
             "**Keep away from the start and end of a shift:** for breaks, so nobody gets one in their first or last 45 minutes (or whatever you choose).",
             "**How often:** limits per person each day, in total each day, and how many people can be on it at once. Leave blank for no limit."
           ),
@@ -350,8 +366,10 @@ export const HELP_SECTIONS: HelpSection[] = [
         title: "Floor tasks and spare time",
         adminOnly: true,
         body: [
-          text("A task with no set times that isn't a tour or tied to another task is a **floor task**. Autofill uses floor tasks to fill people's spare time, and the task's page says so at the top of Rules."),
+          text("**Floor tasks** are what Autofill uses to fill people's spare time, such as Gallery, Front Desk or Stories. Turn **Floor task** on or off under Rules on the task's page. New tasks start with it off."),
           list(
+            "A task with set times, a per-person minimum, a task it goes with, or that everyone attends can't be a floor task: those rules decide when it happens.",
+            "A task that's neither a floor task nor has any other rule saying when is only added by hand, or as a planned task for someone.",
             "Floor tasks with a **Most people on it at once** limit are filled first, up to that number.",
             "Floor tasks without a limit take whatever spare time is left.",
             "People move on to another floor task after its **Ideal time in one go**."
@@ -390,15 +408,16 @@ export const HELP_SECTIONS: HelpSection[] = [
         title: "Make a task sit between others",
         adminOnly: true,
         body: [
-          text("Use this for something that should come between sitting tasks, such as a Survey between Front Desk stints, breaks and Emails/Admin."),
+          text("Use this for something that should come next to sitting tasks, such as a Survey straight after a Front Desk stint or a break, so nobody stands for too long."),
           steps(
             "Open the task and turn on **Sits between other tasks**.",
-            "Tick the tasks it can sit between. Either side can be any of them.",
+            "Choose **Both sides**, **Straight after one** or **Straight before one**.",
+            "Tick the tasks it sits next to.",
             "Choose **Preferred** or **Required**."
           ),
           list(
-            "**Preferred:** Autofill puts one of those tasks on both sides where it can, otherwise on one side. It moves the task within its own time range, and can swap a floor task beside it for Front Desk, to make that happen.",
-            "**Required:** Autofill only places it with one of those tasks on both sides. If there's no such spot for someone, they don't get it that day, and the Autofill note says so.",
+            "**Preferred:** Autofill puts one of those tasks where you chose wherever it can. It moves the task within its own time range, and can swap a floor task beside it for Front Desk, to make that happen.",
+            "**Required:** Autofill only places it where one of those tasks is where you chose. If there's no such spot for someone, they don't get it that day, and the Autofill note says so.",
             "Either way, it never costs a break or leaves must-be-manned cover short."
           ),
           tip("Its own time range still applies, so to keep a Survey after 11am, set its time range to start at 11:00."),
@@ -409,10 +428,10 @@ export const HELP_SECTIONS: HelpSection[] = [
         title: "Keep breaks away from the start and end of a shift",
         adminOnly: true,
         body: [
-          text("Open each break and turn on **Keep away from the start and end of a shift**, then choose how long, such as 45 minutes. Autofill then avoids giving someone a break just after they start or just before they finish."),
+          text("Open each break and turn on **Keep away from the start and end of a shift**, then choose how long, such as 45 minutes, and whether it's **Preferred** or **Required**. Autofill then avoids giving someone a break just after they start or just before they finish."),
           list(
-            "It's a preference. If the only other times would leave cover short, the break can still go nearer the edge.",
-            "If someone's shift doesn't leave room, the break goes as far from the edge as its time range allows. For example, with an afternoon break from 2:15pm and a shift ending at 2:30pm, it can't be 45 minutes before the end."
+            "**Preferred:** if the only other times would leave cover short, the break can still go nearer the edge. If someone's shift doesn't leave room, the break goes as far from the edge as its time range allows.",
+            "**Required:** the break never goes nearer the edge. If someone's shift doesn't leave room, they don't get that break, and Autofill lists them in its note. For example, with an afternoon break from 2:15pm and a shift ending at 2:30pm, there's no spot 45 minutes before the end."
           ),
         ],
       },

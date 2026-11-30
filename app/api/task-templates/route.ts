@@ -61,6 +61,11 @@ const updateTemplateSchema = z.object({
   betweenTaskIds: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   betweenRequired: z.boolean().optional(),
   shiftEdgeMinutes: z.number().int().min(0).max(240).optional(),
+  shiftEdgeRequired: z.boolean().optional(),
+  betweenSide: z.enum(["both", "after", "before"]).optional(),
+  orderByShiftStart: z.boolean().optional(),
+  minConsecutiveMinutes: z.number().int().min(0).max(600).optional(),
+  floorTask: z.boolean().optional(),
   enabled: z.boolean().optional(),
 });
 

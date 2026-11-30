@@ -865,6 +865,32 @@ describe("generateAutofillRoster", () => {
       }
     });
 
+    it("leaves the break out rather than break a required distance from the shift edge", () => {
+      const people = [person("1", "09:00", "17:00"), person("2", "09:00", "14:30")];
+      const afternoon = (shiftEdgeRequired: boolean) =>
+        template({
+          id: "afternoon",
+          name: "Afternoon Break",
+          durationMinutes: 15,
+          minPerEmployeePerDay: 1,
+          maxPerEmployeePerDay: 1,
+          maxConcurrentPerTimeslot: 1,
+          regularDayWindows: { Wed: { start: "14:15", end: "16:00" } },
+          shiftEdgeMinutes: 45,
+          shiftEdgeRequired,
+        });
+      for (const variant of VARIANTS) {
+        const preferred = run({ people, variant, templates: [afternoon(false), desk, gallery] });
+        expect(preferred.tasks.filter((t) => t.type === "afternoon")).toHaveLength(2);
+
+        const required = run({ people, variant, templates: [afternoon(true), desk, gallery] });
+        const breaks = required.tasks.filter((t) => t.type === "afternoon");
+        expect(breaks.map((t) => t.employeeId)).toEqual(["1"]);
+        expect(breaks[0].startRow + breaks[0].span).toBeLessThanOrEqual(rowOf("17:00") - 3);
+        expect(required.notice?.messages.join(" ")).toContain("Afternoon Break: Person 2");
+      }
+    });
+
     it("keeps Front Desk stints to their time in one go when someone else can take over", () => {
       const people = [person("1"), person("2"), person("3"), person("4")];
       const tour = { mustManned: true, overwriteExistingTasks: true, durationMinutes: 45, waitingMinutes: 15, category: "Tours" };
@@ -920,6 +946,143 @@ describe("generateAutofillRoster", () => {
       expect(notice?.messages.join(" ")).toContain("No spot between the tasks they must sit between, so left out: survey: Person 1, survey: Person 2, survey: Person 3");
       // The freed time is filled rather than left empty.
       expect(rowsCoveredBy(tasks, "gallery").size).toBe(timeline.maxRowEx - 2);
+    });
+  });
+
+  describe("shortest time in one go, floor switch and start order", () => {
+    const VARIANTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const timeline = createRosterTimeline("09:00", "17:00");
+    const rowOf = (time: string) => timeline.rowFromTime(time)!;
+    const stint = { maxConsecutiveMinutes: 30, minConsecutiveMinutes: 30, maxConcurrentPerTimeslot: 2 };
+
+    /** Every person's stints of these tasks, back-to-back blocks of one task joined. */
+    const stints = (tasks: GridTask[], types: string[]) => {
+      const runs: { type: string; col: number; start: number; span: number }[] = [];
+      for (const t of [...tasks].sort((a, b) => a.col - b.col || a.startRow - b.startRow)) {
+        const last = runs[runs.length - 1];
+        if (last && last.col === t.col && last.type === t.type && last.start + last.span === t.startRow) last.span += t.span;
+        else runs.push({ type: t.type, col: t.col, start: t.startRow, span: t.span });
+      }
+      return runs.filter((run) => types.includes(run.type));
+    };
+
+    it("leaves no 15-minute scraps of tasks with a shortest time in one go", () => {
+      const people = [person("1"), person("2"), person("3"), person("4")];
+      for (const variant of VARIANTS) {
+        const { tasks, notice } = run({
+          people,
+          variant,
+          templates: [
+            template({ id: "desk", mustManned: true, ...stint }),
+            template({ id: "coin", ...stint }),
+            template({ id: "factory", ...stint }),
+            template({ id: "stories", ...stint }),
+          ],
+        });
+        expect(notice).toBeNull();
+        expect(stints(tasks, ["desk", "coin", "factory", "stories"]).filter((run) => run.span < 2)).toEqual([]);
+      }
+    });
+
+    it("still joins scraps up around breaks, a 45-minute stint rather than a 15-minute one", () => {
+      const people = [person("1"), person("2"), person("3"), person("4")];
+      const breaks = { durationMinutes: 15, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, maxConcurrentPerTimeslot: 2 };
+      const templates = (shortest: number) => [
+        template({ id: "morning", ...breaks, regularDayWindows: { Wed: { start: "10:15", end: "11:15" } } }),
+        template({ id: "afternoon", ...breaks, regularDayWindows: { Wed: { start: "14:15", end: "15:15" } } }),
+        template({ id: "desk", mustManned: true, ...stint, minConsecutiveMinutes: shortest }),
+        template({ id: "coin", ...stint, minConsecutiveMinutes: shortest }),
+        template({ id: "factory", ...stint, minConsecutiveMinutes: shortest }),
+      ];
+      let scrapsBefore = 0;
+      let scrapsAfter = 0;
+      for (const variant of VARIANTS) {
+        scrapsBefore += stints(run({ people, variant, templates: templates(0) }).tasks, ["desk", "coin", "factory"]).filter((r) => r.span < 2).length;
+        const { tasks, notice } = run({ people, variant, templates: templates(30) });
+        expect(notice).toBeNull();
+        scrapsAfter += stints(tasks, ["desk", "coin", "factory"]).filter((r) => r.span < 2).length;
+      }
+      // Nearly all join up; one can be left where nobody else is free to swap.
+      expect(scrapsAfter).toBeLessThanOrEqual(1);
+      expect(scrapsBefore).toBeGreaterThan(scrapsAfter * 5);
+    });
+
+    it("only fills spare time with tasks switched on as floor tasks", () => {
+      const people = [person("1"), person("2")];
+      const { tasks } = run({
+        people,
+        templates: [template({ id: "gallery", floorTask: true }), template({ id: "study", floorTask: false })],
+      });
+      expect(tasks.some((t) => t.type === "study")).toBe(false);
+      expect(rowsCoveredBy(tasks, "gallery").size).toBe(timeline.maxRowEx - 2);
+    });
+
+    it("gives earlier starters their lunch first", () => {
+      const people = [
+        person("1", "08:00", "16:00"),
+        person("2", "08:15", "16:15"),
+        person("3", "09:00", "17:00"),
+        person("4", "09:00", "17:00"),
+        person("5", "08:00", "16:00"),
+      ];
+      const early = createRosterTimeline("08:00", "17:00");
+      for (const variant of VARIANTS) {
+        const { tasks } = run({
+          people,
+          variant,
+          timeline: early,
+          templates: [
+            template({
+              id: "lunch",
+              durationMinutes: 30,
+              minPerEmployeePerDay: 1,
+              maxPerEmployeePerDay: 1,
+              maxConcurrentPerTimeslot: 2,
+              orderByShiftStart: true,
+              regularDayWindows: { Wed: { start: "12:00", end: "14:00" } },
+            }),
+            template({ id: "desk", mustManned: true, maxConsecutiveMinutes: 30, maxConcurrentPerTimeslot: 2 }),
+            template({ id: "gallery", maxConsecutiveMinutes: 30 }),
+          ],
+        });
+        const lunchOf = (id: string) => tasks.find((t) => t.employeeId === id && t.type === "lunch")!.startRow;
+        const starts: Record<string, string> = { "1": "08:00", "2": "08:15", "3": "09:00", "4": "09:00", "5": "08:00" };
+        for (const a of Object.keys(starts)) {
+          for (const b of Object.keys(starts)) {
+            if (starts[a] < starts[b]) expect(lunchOf(a)).toBeLessThanOrEqual(lunchOf(b));
+          }
+        }
+      }
+    });
+
+    it("can place a task straight after one of its tasks rather than between two", () => {
+      const people = [person("1"), person("2"), person("3"), person("4")];
+      for (const variant of VARIANTS) {
+        const { tasks } = run({
+          people,
+          variant,
+          templates: [
+            template({
+              id: "survey",
+              durationMinutes: 30,
+              minPerEmployeePerDay: 1,
+              maxPerEmployeePerDay: 1,
+              maxConcurrentPerTimeslot: 1,
+              betweenTaskIds: ["desk", "lunch"],
+              betweenSide: "after",
+              regularDayWindows: { Wed: { start: "11:00", end: "16:00" } },
+            }),
+            template({ id: "lunch", durationMinutes: 30, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, maxConcurrentPerTimeslot: 2, regularDayWindows: { Wed: { start: "12:00", end: "14:00" } } }),
+            template({ id: "desk", mustManned: true, maxConsecutiveMinutes: 30, maxConcurrentPerTimeslot: 2 }),
+            template({ id: "gallery", maxConsecutiveMinutes: 30 }),
+          ],
+        });
+        for (const survey of tasks.filter((t) => t.type === "survey")) {
+          const before = tasks.find((t) => t.col === survey.col && t.startRow + t.span === survey.startRow);
+          expect(["desk", "lunch"]).toContain(before?.type);
+        }
+      }
+      expect(rowOf("11:00")).toBeGreaterThan(0);
     });
   });
 });

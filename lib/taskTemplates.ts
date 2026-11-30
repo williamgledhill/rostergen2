@@ -21,6 +21,13 @@ export type TaskTemplate = {
   maxPerEmployeePerDay?: number;
   durationMinutes?: number;
   maxConsecutiveMinutes?: number;
+  /** Autofill keeps someone on it at least this long once they start, where it can (no 15-minute scraps). */
+  minConsecutiveMinutes?: number;
+  /**
+   * Autofill may use it to fill people's spare time. Left unset, it's worked out
+   * from the other rules (as before the switch existed).
+   */
+  floorTask?: boolean;
   waitingMinutes?: number;
   /** If nobody is free for the waiting lead-in, an all-staff task or sole cover may keep it. */
   waitingCanBeCovered?: boolean;
@@ -43,10 +50,18 @@ export type TaskTemplate = {
   betweenTaskIds?: string[];
   /** Only place it between those tasks (left out if there's no such spot), rather than just preferring to. */
   betweenRequired?: boolean;
+  /** Which side needs one of those tasks: both (the default), straight after one, or straight before one. */
+  betweenSide?: BetweenSide;
+  /** For a once-a-day task like lunch: people who start earlier get theirs earlier. */
+  orderByShiftStart?: boolean;
   /** Autofill keeps it at least this long after the start and before the end of a shift, where it can. */
   shiftEdgeMinutes?: number;
+  /** When true the shiftEdgeMinutes rule must hold; otherwise autofill only prefers it. */
+  shiftEdgeRequired?: boolean;
   enabled?: boolean;
 };
+
+export type BetweenSide = "both" | "after" | "before";
 
 /** Templates in this category are tours: listed separately and always preceded by a waiting block. */
 export const TOUR_CATEGORY = "Tours";
@@ -59,22 +74,31 @@ export function isTourTemplate(template: Pick<TaskTemplate, "category"> | null |
 }
 
 /**
- * Floor tasks (like Gallery or Front Desk) have no set times or per-person
- * minimums, so autofill uses them to fill people's spare time. Must-be-manned
- * floor tasks always keep at least one person and can take more when there's room.
+ * Whether the task can be a floor task at all: one with set times, a per-person
+ * minimum, a partner task, or that everyone attends is placed by those rules instead.
  */
-export function isFloorTemplate(template: TaskTemplate) {
+export function canBeFloorTemplate(template: TaskTemplate) {
   const hasSetTimes =
     (template.regularTimes?.length ?? 0) > 0 ||
     Object.values(template.regularTimesByDay ?? {}).some((times) => (times?.length ?? 0) > 0);
   return (
     !isTourTemplate(template) &&
     !template.pairedWithTaskId &&
+    !(template.pairedWithTaskIds?.length ?? 0) &&
     !template.attendedByAll &&
     !template.overwriteExistingTasks &&
     !((template.minPerEmployeePerDay ?? 0) > 0) &&
     !hasSetTimes
   );
+}
+
+/**
+ * Floor tasks (like Gallery or Front Desk) fill people's spare time. The task's
+ * "Floor task" switch decides; tasks saved before the switch existed count when
+ * they could be one.
+ */
+export function isFloorTemplate(template: TaskTemplate) {
+  return canBeFloorTemplate(template) && template.floorTask !== false;
 }
 
 /** Whether autofill may give this task to the person. */

@@ -105,8 +105,10 @@ export function isAutofillFillerTemplate(input: {
   hasFixedTimes: boolean;
   minPerEmp: number;
   fixedTimeBlock?: boolean;
+  /** The task's "Floor task" switch; only an explicit false turns it off. */
+  floorTask?: boolean;
 }) {
-  return !input.hasFixedTimes && input.minPerEmp <= 0 && !input.fixedTimeBlock;
+  return !input.hasFixedTimes && input.minPerEmp <= 0 && !input.fixedTimeBlock && input.floorTask !== false;
 }
 
 export function isAutofillMinimumTemplate(input: {

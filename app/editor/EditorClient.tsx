@@ -4,6 +4,9 @@ import Grid, { DEFAULT_ROSTER_ZOOM, ROSTER_ZOOM_LEVELS, type GridHandle } from "
 import TopBar, { type TopBarActions } from "@/components/TopBar";
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, Save, X } from "lucide-react";
 import SaveStatus from "@/components/ui/SaveStatus";
+import DayPlanPanel from "@/components/roster/DayPlanPanel";
+import { useFeedback } from "@/components/ui/Feedback";
+import type { DayPlan } from "@/lib/dayPlanTypes";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AutosaveState, readDraftRecord } from "@/lib/clientDrafts";
 import { formatFullDay, formatLocalId, parseLocalId } from "@/lib/dateUtils";
@@ -81,16 +84,41 @@ export default function EditorClient({
       return next;
     });
   };
+  const { notify } = useFeedback();
+  const [dayPlan, setDayPlan] = useState<DayPlan | null>(null);
+  const dayPlanRef = useRef<DayPlan | null>(null);
+  dayPlanRef.current = dayPlan;
+
+  /** Puts the planned tasks on the roster, saying who isn't on it. */
+  const placePlannedTasks = useCallback(
+    (plan: DayPlan | null) => {
+      if (!plan || !gridRef.current) return;
+      const missing = gridRef.current.syncPlannedTasks(plan.items);
+      if (missing.length) {
+        notify({
+          tone: "info",
+          title: "Some planned tasks aren't on the roster",
+          message: `${Array.from(new Set(missing)).join(", ")} ${missing.length === 1 ? "isn't" : "aren't"} on this roster. Add them to place their planned tasks.`,
+        });
+      }
+    },
+    [notify]
+  );
+
   const toolbarActions = useMemo<TopBarActions>(
     () => ({
-      onAutofill: () => gridRef.current?.autofill(),
+      onAutofill: () => {
+        // Planned tasks first, so Autofill works around them.
+        placePlannedTasks(dayPlanRef.current);
+        gridRef.current?.autofill();
+      },
       onUndo: () => gridRef.current?.undo(),
       onRedo: () => gridRef.current?.redo(),
       onAddPerson: () => gridRef.current?.openEmployeePicker(),
       onReset: () => gridRef.current?.reset(),
       onImportSchoolTours: (file) => gridRef.current?.importSchoolTours(file),
     }),
-    []
+    [placePlannedTasks]
   );
   const rosterDateId = useMemo(() => formatLocalId(selectedDate), [selectedDate]);
   const dayLabel = useMemo(() => formatFullDay(selectedDate), [selectedDate]);
@@ -130,6 +158,43 @@ export default function EditorClient({
   useEffect(() => {
     setAutofillNotice(null);
   }, [rosterDateId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setDayPlan(null);
+    fetch(`/api/day-plans?date=${rosterDateId}`, { cache: "no-store" })
+      .then((response) => (response.ok ? (response.json() as Promise<DayPlan>) : null))
+      .then((plan) => {
+        if (cancelled || !plan) return;
+        setDayPlan(plan);
+        placePlannedTasks(plan);
+      })
+      .catch(() => {
+        if (!cancelled) setDayPlan({ date: rosterDateId, notes: "", items: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rosterDateId, placePlannedTasks]);
+
+  const saveDayPlan = useCallback(
+    async (plan: DayPlan) => {
+      const previous = dayPlanRef.current;
+      setDayPlan(plan);
+      if (previous?.items !== plan.items) placePlannedTasks(plan);
+      try {
+        const response = await fetch("/api/day-plans", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(plan),
+        });
+        if (!response.ok) throw new Error(String(response.status));
+      } catch {
+        notify({ tone: "error", title: "Couldn't save the day's notes", message: "Please try again." });
+      }
+    },
+    [notify, placePlannedTasks]
+  );
 
   const handleRestoreDraftHours = useCallback((nextHours: { start: string; end: string }) => {
     setHoursTouched(true);
@@ -251,6 +316,14 @@ export default function EditorClient({
           people={people}
           templates={templates}
           minTourGapMinutes={settings.minTourGapMinutes}
+          dayNotes={dayPlan?.notes}
+        />
+        <DayPlanPanel
+          plan={dayPlan}
+          people={people}
+          employees={initialRoster.employees}
+          templates={templates}
+          onChange={(plan) => void saveDayPlan(plan)}
         />
       </div>
     </div>

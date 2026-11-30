@@ -19,8 +19,10 @@ import {
   TOUR_WAITING_MINUTES,
   getBetweenTaskIds,
   getPairedTaskIds,
+  canBeFloorTemplate,
   isFloorTemplate,
   isTourTemplate,
+  type BetweenSide,
   type TaskTemplate,
 } from "@/lib/taskTemplates";
 import { usePersistedAutosave } from "@/lib/usePersistedAutosave";
@@ -62,6 +64,37 @@ function notifyTemplatesChanged() {
   } catch (error) {
     console.error(error);
   }
+}
+
+function Segmented<T extends string | boolean>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly { label: string; value: T }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="inline-flex rounded-[var(--radius-md)] border border-[var(--border-strong)] p-0.5" role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={String(option.value)}
+          type="button"
+          role="radio"
+          aria-checked={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={`h-8 rounded-[6px] px-4 text-[13.5px] font-medium transition-colors ${
+            value === option.value ? "bg-[var(--accent)] text-white" : "text-[var(--text-muted)] hover:text-[var(--text)]"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function SettingRow({
@@ -490,19 +523,6 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
             </div>
           </div>
 
-          {isFloorTemplate(task) && (
-            <div className="border-b border-[var(--border)] bg-[var(--accent-soft)] px-5 py-3 text-[13px] leading-5 text-[#1e2a78]">
-              <p className="font-medium">Floor task: autofill uses this to fill people&apos;s spare time.</p>
-              <p className="mt-0.5">
-                Spare time is shared out across floor tasks. Ones with a limit on{" "}
-                <span className="font-medium">Most people on it at once</span> are filled first, up to that number;
-                floor tasks without a limit take whatever is left. People move on to another floor task after{" "}
-                <span className="font-medium">Ideal time in one go</span>.
-                {task.mustManned && " Because it must be manned, one person is always on it first; spare people can join when there's room."}
-              </p>
-            </div>
-          )}
-
           <RuleGroup title="Placement">
             <SettingRow
               id="enabled"
@@ -518,6 +538,31 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
               checked={!!task.mustManned}
               onChange={(checked) => updateTask({ mustManned: checked })}
             />
+            {canBeFloorTemplate(task) ? (
+              <SettingRow
+                id="floor-task"
+                label="Floor task"
+                description="Autofill uses this to fill people's spare time. When off, it's only placed by its other rules, or added by hand."
+                checked={isFloorTemplate(task)}
+                onChange={(checked) => updateTask({ floorTask: checked })}
+              >
+                <p className="text-[13px] text-[var(--text-muted)]">
+                  Spare time is shared out across floor tasks. Ones with a limit on{" "}
+                  <span className="font-medium text-[var(--text)]">Most people on it at once</span> are filled first, up to
+                  that number; floor tasks without a limit take whatever is left. People move on to another floor task
+                  after its <span className="font-medium text-[var(--text)]">Ideal time in one go</span>.
+                  {task.mustManned && " Because it must be manned, one person is always on it first; spare people can join when there's room."}
+                </p>
+              </SettingRow>
+            ) : (
+              <div className="px-5 py-4">
+                <p className="text-[14px] font-medium">Floor task</p>
+                <p className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+                  Not available: it has set times, a per-person minimum, goes with another task, or everyone attends, so
+                  autofill places it by those rules instead.
+                </p>
+              </div>
+            )}
             <SettingRow
               id="attended-by-all"
               label="Everyone attends"
@@ -621,7 +666,7 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
             <SettingRow
               id="sits-between"
               label="Sits between other tasks"
-              description="Autofill places this with one of these tasks straight before it and one straight after, for the same person. For example, a survey between Front Desk stints and breaks."
+              description="Autofill places this right next to one of these tasks, for the same person. For example, a survey straight after a Front Desk stint or a break."
               checked={betweenIds.length > 0}
               onChange={(checked) =>
                 updateTask(
@@ -656,8 +701,21 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
                   </button>
                 ))}
               </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-[13px] text-[var(--text-muted)]">Next to one</span>
+                <Segmented<BetweenSide>
+                  label="Which side"
+                  value={task.betweenSide ?? "both"}
+                  options={[
+                    { label: "Both sides", value: "both" },
+                    { label: "Straight after one", value: "after" },
+                    { label: "Straight before one", value: "before" },
+                  ]}
+                  onChange={(value) => updateTask({ betweenSide: value })}
+                />
+              </div>
               <fieldset className="mt-3">
-                <legend className="mb-1.5 text-[12.5px] font-medium text-[var(--text-muted)]">Tasks it sits between</legend>
+                <legend className="mb-1.5 text-[12.5px] font-medium text-[var(--text-muted)]">Tasks it sits next to</legend>
                 <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
                   {otherTasks.map((entry) => (
                     <label key={entry.id} className="flex items-center gap-2.5 text-[14px]">
@@ -683,19 +741,54 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
                 </div>
               </fieldset>
               <p className="mt-2 text-[13px] text-[var(--text-muted)]">
-                {task.betweenRequired
-                  ? "Autofill only places it with one of these on both sides. If there's no such spot for someone, they don't get it that day, and Autofill says so."
-                  : "Autofill places it with one of these on both sides where it can, otherwise on one side. It never costs a break or a gap in cover."}
+                {(() => {
+                  const where =
+                    task.betweenSide === "after"
+                      ? "straight after one of these"
+                      : task.betweenSide === "before"
+                        ? "straight before one of these"
+                        : "with one of these on both sides";
+                  return task.betweenRequired
+                    ? `Autofill only places it ${where}. If there's no such spot for someone, they don't get it that day, and Autofill says so.`
+                    : `Autofill places it ${where} where it can. It never costs a break or a gap in cover.`;
+                })()}
               </p>
             </SettingRow>
             <SettingRow
               id="shift-edge"
               label="Keep away from the start and end of a shift"
-              description="Autofill avoids placing this right after someone starts or right before they finish, like a break in someone's first or last 45 minutes. If the only other times would leave cover short, it may still go there."
+              description="Autofill avoids placing this right after someone starts or right before they finish, like a break in someone's first or last 45 minutes."
               checked={shiftEdgeMinutes > 0}
-              onChange={(checked) => updateTask({ shiftEdgeMinutes: checked ? shiftEdgeMinutes || 45 : 0 })}
+              onChange={(checked) =>
+                updateTask(checked ? { shiftEdgeMinutes: shiftEdgeMinutes || 45 } : { shiftEdgeMinutes: 0, shiftEdgeRequired: false })
+              }
             >
-              <div className="flex items-center gap-2 text-[14px]">
+              <div
+                className="inline-flex rounded-[var(--radius-md)] border border-[var(--border-strong)] p-0.5"
+                role="radiogroup"
+                aria-label="How strictly"
+              >
+                {([
+                  { label: "Preferred", required: false },
+                  { label: "Required", required: true },
+                ] as const).map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={!!task.shiftEdgeRequired === option.required}
+                    onClick={() => updateTask({ shiftEdgeRequired: option.required })}
+                    className={`h-8 rounded-[6px] px-4 text-[13.5px] font-medium transition-colors ${
+                      !!task.shiftEdgeRequired === option.required
+                        ? "bg-[var(--accent)] text-white"
+                        : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-3 flex items-center gap-2 text-[14px]">
                 <span className="text-[var(--text-muted)]">At least</span>
                 <MinutesSelect
                   id="shift-edge-minutes"
@@ -704,7 +797,19 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
                 />
                 <span className="text-[var(--text-muted)]">from each end</span>
               </div>
+              <p className="mt-2 text-[13px] text-[var(--text-muted)]">
+                {task.shiftEdgeRequired
+                  ? "Autofill never places it closer than this. If someone's shift has no such spot, they don't get it that day, and Autofill says so."
+                  : "Autofill keeps to this where it can. If the only other times would leave cover short, it may still go closer."}
+              </p>
             </SettingRow>
+            <SettingRow
+              id="order-by-start"
+              label="Earlier starters go first"
+              description="For a once-a-day task like lunch: people who start earlier get theirs earlier, so the 8am starters have lunch before the 9am starters. Tours and cover come first, so someone may still swap places if that's the only way."
+              checked={!!task.orderByShiftStart}
+              onChange={(checked) => updateTask({ orderByShiftStart: checked })}
+            />
           </RuleGroup>
 
           <RuleGroup title="Length">
@@ -797,6 +902,19 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
                 />
               </div>
             )}
+            <SettingRow
+              id="min-consecutive"
+              label="Shortest time in one go"
+              description="Once someone starts it, autofill keeps them on it at least this long, so there are no short scraps. A gap shorter than this (say, 15 minutes between a tour and a break) can still get a short one."
+              checked={(Number(task.minConsecutiveMinutes) || 0) > 0}
+              onChange={(checked) => updateTask({ minConsecutiveMinutes: checked ? 30 : 0 })}
+            >
+              <MinutesSelect
+                id="min-consecutive-length"
+                value={Number(task.minConsecutiveMinutes) || 30}
+                onChange={(minutes) => updateTask({ minConsecutiveMinutes: minutes })}
+              />
+            </SettingRow>
           </RuleGroup>
 
           <RuleGroup title="How often" description="Leave blank for no limit.">

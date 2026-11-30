@@ -9,7 +9,6 @@ const MAX_SHEET_NAME_LENGTH = 31;
 
 const FONT = { name: "Calibri", size: 11 };
 const LINE_COLOR = "FF7F7F7F";
-const HEADER_ROWS = 2;
 /** Column A holds times, B is a narrow gap, employees start at C. */
 const FIRST_EMPLOYEE_SHEET_COL = 3;
 
@@ -41,6 +40,8 @@ export type RosterExportInput = {
   waitingLabelForTask: (task: GridTask) => string;
   /** Small-print lines under the roster, such as the school tour key. */
   notes?: string[];
+  /** The day's notes, one per line, printed under the roster. */
+  dayNotes?: string[];
 };
 
 const thinBorder: Partial<ExcelJS.Borders> = {
@@ -63,6 +64,10 @@ function toArgb(color: string) {
  * with its name at the top. Time outside someone's tasks stays blank.
  */
 export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterExportInput) {
+  const dayNotes = input.dayNotes ?? [];
+  // The day as a heading, then names and hours.
+  const titleRows = 1;
+  const HEADER_ROWS = titleRows + 2;
   const sheet = workbook.addWorksheet(sanitizeWorksheetName(input.title), {
     pageSetup: { orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     views: [{ state: "frozen", xSplit: 1, ySplit: HEADER_ROWS, showGridLines: false }],
@@ -77,8 +82,15 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
     sheet.getColumn(FIRST_EMPLOYEE_SHEET_COL + index).width = 16;
   });
   for (let row = 1; row <= sheetRowForSlot(slotCount - 1); row += 1) {
-    sheet.getRow(row).height = row <= HEADER_ROWS ? 16 : 13.5;
+    sheet.getRow(row).height = row === 1 ? 24 : row <= HEADER_ROWS ? 16 : 13.5;
   }
+
+  const lastSheetCol = Math.max(1, FIRST_EMPLOYEE_SHEET_COL + columns.length - 1);
+  sheet.mergeCells(1, 1, 1, lastSheetCol);
+  const heading = sheet.getCell(1, 1);
+  heading.value = input.title;
+  heading.font = { ...FONT, size: 16, bold: true };
+  heading.alignment = { horizontal: "left", vertical: "middle" };
 
   const style = (cell: ExcelJS.Cell, options: { fill?: string | null; valign?: "top" | "middle"; size?: number } = {}) => {
     cell.font = { ...FONT, size: options.size ?? FONT.size };
@@ -89,10 +101,10 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
 
   columns.forEach((column, index) => {
     const sheetCol = FIRST_EMPLOYEE_SHEET_COL + index;
-    const nameCell = sheet.getCell(1, sheetCol);
+    const nameCell = sheet.getCell(titleRows + 1, sheetCol);
     nameCell.value = column.name;
     style(nameCell);
-    const hoursCell = sheet.getCell(2, sheetCol);
+    const hoursCell = sheet.getCell(titleRows + 2, sheetCol);
     hoursCell.value = column.hoursLabel;
     style(hoursCell);
   });
@@ -137,11 +149,31 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
     }
   }
 
+  // The day's notes under the roster, so they print with it.
+  let nextRow = sheetRowForSlot(slotCount) + 1;
+  if (dayNotes.length) {
+    sheet.mergeCells(nextRow, 1, nextRow, lastSheetCol);
+    const label = sheet.getCell(nextRow, 1);
+    label.value = "Notes";
+    label.font = { ...FONT, bold: true };
+    label.alignment = { horizontal: "left", vertical: "middle" };
+    nextRow += 1;
+    for (const note of dayNotes) {
+      sheet.mergeCells(nextRow, 1, nextRow, lastSheetCol);
+      const cell = sheet.getCell(nextRow, 1);
+      cell.value = note;
+      cell.font = { ...FONT };
+      cell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+      nextRow += 1;
+    }
+    nextRow += 1;
+  }
+
   const notes = input.notes ?? [];
   if (notes.length) {
-    const lastCol = Math.max(1, FIRST_EMPLOYEE_SHEET_COL + columns.length - 1);
+    const lastCol = lastSheetCol;
     notes.forEach((note, index) => {
-      const row = sheetRowForSlot(slotCount) + 1 + index;
+      const row = nextRow + index;
       sheet.mergeCells(row, 1, row, lastCol);
       const cell = sheet.getCell(row, 1);
       cell.value = note;

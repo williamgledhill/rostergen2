@@ -30,6 +30,10 @@ export type TemplateMeta = {
   /** Tasks without a set duration may be shortened to fit a gap. */
   allowShrink: boolean;
   maxConsecutiveSpan: number;
+  /** Shortest stint, in rows, autofill aims for once someone starts it; 0 for none. */
+  minConsecutiveSpan: number;
+  /** The task's "Floor task" switch; undefined when it was never set. */
+  floorTask: boolean | undefined;
   maxConcurrentPerTimeslot: number;
   /** Placed up front at set times before anything flexible is scheduled. */
   fixedTimeBlock: boolean;
@@ -129,6 +133,11 @@ export function buildTemplateMeta(
   const maxConsecutiveSpan =
     configuredConsecutiveSpan > 0 && !allowShrink ? Math.max(configuredConsecutiveSpan, span) : configuredConsecutiveSpan;
   const minPerEmp = positiveOr(template.minPerEmployeePerDay, 0);
+  const minConsecutiveMinutes = Number.isFinite(template.minConsecutiveMinutes) ? Number(template.minConsecutiveMinutes) : 0;
+  const minConsecutiveSpan =
+    minConsecutiveMinutes > 0
+      ? Math.min(Math.ceil(minConsecutiveMinutes / SLOT_MINUTES), maxConsecutiveSpan > 0 ? maxConsecutiveSpan : Infinity)
+      : 0;
 
   const regularTimesByDay =
     template.regularTimesByDay && typeof template.regularTimesByDay === "object" && !Array.isArray(template.regularTimesByDay)
@@ -177,6 +186,8 @@ export function buildTemplateMeta(
     attendedByAll: !!template.attendedByAll,
     allowShrink,
     maxConsecutiveSpan,
+    minConsecutiveSpan,
+    floorTask: typeof template.floorTask === "boolean" ? template.floorTask : undefined,
     maxConcurrentPerTimeslot: positiveOr(template.maxConcurrentPerTimeslot, Number.POSITIVE_INFINITY),
     fixedTimeBlock,
     protectsTourWindow: !!template.mustManned && !!template.overwriteExistingTasks,

@@ -21,6 +21,8 @@ export type GridTask = {
   locked?: boolean;
   isLocked?: boolean;
   readOnly?: boolean;
+  /** Set when the block came from a task pre-entered for the day (see PlannedTask). */
+  plannedId?: string;
 };
 
 export type SchoolTourEntry = {

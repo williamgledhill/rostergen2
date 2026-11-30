@@ -14,6 +14,7 @@ import { buildEditorDraftStorageKey } from "@/lib/editorPersistence";
 import { getDayScheduleForDate, type Person } from "@/lib/people";
 import { editorDataKey, forgetCachedResources, invalidateWorkspaceResources, rosterDataKey } from "@/lib/workspaceData";
 import { formatExportTitle } from "@/lib/rosterExport";
+import type { PlannedTask } from "@/lib/dayPlanTypes";
 import {
   areEmployeesEqual,
   areTasksEqual,
@@ -79,6 +80,12 @@ export type GridHandle = {
   reset: () => void;
   openEmployeePicker: () => void;
   importSchoolTours: (file: File) => void;
+  /**
+   * Puts the day's pre-entered tasks on the roster as locked blocks, moving any
+   * that changed and removing ones no longer planned. Returns the names of
+   * people with a planned task who aren't on the roster.
+   */
+  syncPlannedTasks: (items: PlannedTask[]) => string[];
 };
 
 export type RosterSaveState = AutosaveState;
@@ -127,6 +134,8 @@ type GridProps = {
   onRestoreDraftHours?: (hours: { start: string; end: string }) => void;
   /** Index into ROSTER_ZOOM_LEVELS. */
   zoom?: number;
+  /** The day's notes, printed at the bottom of the export. */
+  dayNotes?: string;
 };
 
 const Grid = forwardRef<GridHandle, GridProps>(function Grid(
@@ -145,6 +154,7 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
     onAutofillNoticeChange,
     onRestoreDraftHours,
     zoom = DEFAULT_ROSTER_ZOOM,
+    dayNotes,
   },
   ref
 ) {
@@ -837,6 +847,7 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
         colorForTask,
         segmentsForTask,
         waitingLabelForTask,
+        dayNotes: dayNotes?.trim() ? dayNotes.trim().split(/\r?\n/).filter((line) => line.trim()) : [],
         notes: sortSchoolTours([...schoolTours]).map(
           (tour, index) =>
             `${schoolTourLabel(index)}: ${formatShortTime(tour.startTime)} ${tour.schoolName} (${tour.studentCount} students)`
@@ -847,7 +858,57 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
       console.error(error);
       notify({ tone: "error", title: "Couldn't export the roster", message: "Please try again." });
     }
-  }, [rosterDate, dayStartMin, dayEndMin, employeeCols, resolveEmployeeHours, tasks, schoolTours, colorForTask, segmentsForTask, waitingLabelForTask, notify]);
+  }, [rosterDate, dayStartMin, dayEndMin, employeeCols, resolveEmployeeHours, tasks, schoolTours, colorForTask, segmentsForTask, waitingLabelForTask, notify, dayNotes]);
+
+  const syncPlannedTasks = useCallback(
+    (items: PlannedTask[]) => {
+      const currentEmployees = employeesRef.current;
+      const missing: string[] = [];
+      const planned = new Set(items.map((item) => item.id));
+      let next = tasksRef.current.filter((task) => !task.plannedId || planned.has(task.plannedId));
+      for (const item of items) {
+        const index = currentEmployees.findIndex((emp) => String(emp.id) === String(item.personId));
+        if (index < 0) {
+          missing.push(peopleById.get(String(item.personId))?.name ?? "Someone");
+          continue;
+        }
+        const startRow = Math.max(MIN_ROW, rowFromTime(item.start, "floor") ?? MIN_ROW);
+        const endRow = Math.min(maxRowEx, rowFromTime(item.end, "ceil") ?? maxRowEx);
+        if (endRow <= startRow) continue;
+        const template = templateById.get(item.templateId);
+        const existing = next.find((task) => task.plannedId === item.id);
+        const block: GridTask = {
+          id: existing?.id ?? createId(),
+          type: item.templateId || "planned",
+          label: item.label.trim() || template?.name || "Task",
+          col: index + FIRST_EMPLOYEE_COL,
+          startRow,
+          span: endRow - startRow,
+          color: template?.color,
+          waitingMinutes: 0,
+          packingMinutes: 0,
+          employeeId: currentEmployees[index].id,
+          locked: true,
+          plannedId: item.id,
+        };
+        if (
+          existing &&
+          existing.col === block.col &&
+          existing.startRow === block.startRow &&
+          existing.span === block.span &&
+          existing.label === block.label &&
+          existing.type === block.type &&
+          isTaskLocked(existing)
+        ) {
+          continue;
+        }
+        next = consumeOverlappedTasks([...next.filter((task) => task !== existing), block], block.id, createId);
+      }
+      applyRosterState(currentEmployees, mergeTasks(next));
+      return missing;
+    },
+    [applyRosterState, mergeTasks, peopleById, rowFromTime, maxRowEx, templateById]
+  );
 
   useImperativeHandle(
     ref,
@@ -859,6 +920,7 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
       exportWorkbook: () => void exportWorkbook(),
       reset: () => void resetRoster(),
       openEmployeePicker: () => setEmployeePickerOpen(true),
+      syncPlannedTasks,
       importSchoolTours: (file: File) => {
         importSchoolTours(file).catch((error) => {
           notify({
@@ -869,7 +931,7 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
         });
       },
     }),
-    [autofill, undo, redo, saveRoster, exportWorkbook, resetRoster, importSchoolTours, notify]
+    [autofill, undo, redo, saveRoster, exportWorkbook, resetRoster, importSchoolTours, notify, syncPlannedTasks]
   );
 
   function createTaskFromTemplate(template: TaskTemplate) {
