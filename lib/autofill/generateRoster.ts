@@ -306,9 +306,35 @@ function buildRoster(
     return Math.max(0, intoStart) + Math.max(0, intoEnd);
   };
 
-  /** The task must stay out of the start and end of the shift, and this block doesn't. */
+  /**
+   * Whether the person's shift has any time in the task's range far enough from
+   * both ends, so a required distance can be kept. Someone on a short shift (like
+   * one finishing soon after the afternoon break starts) still gets the task.
+   */
+  const shiftEdgeRoomCache = new Map<string, boolean>();
+  const hasRoomAwayFromShiftEdges = (meta: TemplateMeta, emp: RosterEmployee) => {
+    const key = `${meta.id}\u0000${emp.id}`;
+    const cached = shiftEdgeRoomCache.get(key);
+    if (cached !== undefined) return cached;
+    const room = meta.windows.some((window) => {
+      for (let row = window.startRow; row + meta.span <= window.endRow; row += 1) {
+        const range = { startRow: row, span: meta.span };
+        if (isWithinShift(emp, range) && getShiftEdgePenalty(meta, emp, range) === 0) return true;
+      }
+      return false;
+    });
+    shiftEdgeRoomCache.set(key, room);
+    return room;
+  };
+
+  /** The task must stay out of the start and end of the shift, and this block doesn't though it could. */
+  /** People who'd otherwise miss the task altogether, so get it nearer the edge. */
+  const shiftEdgeRelaxed = new Set<string>();
   const breaksRequiredShiftEdge = (meta: TemplateMeta, emp: RosterEmployee, range: RowRange) =>
-    meta.template.shiftEdgeRequired === true && getShiftEdgePenalty(meta, emp, range) > 0;
+    meta.template.shiftEdgeRequired === true &&
+    getShiftEdgePenalty(meta, emp, range) > 0 &&
+    !shiftEdgeRelaxed.has(`${meta.id}\u0000${emp.id}`) &&
+    hasRoomAwayFromShiftEdges(meta, emp);
 
   /**
    * The employee is on shift for the whole range and their column is empty there,
@@ -1194,7 +1220,16 @@ function buildRoster(
       const options = remaining.map((emp) => ({ emp, rows: getCandidateRowsForEmployee(emp, meta.maxConcurrentPerTimeslot) }));
       options.sort((a, b) => (a.rows.length || Infinity) - (b.rows.length || Infinity));
       const next = options.find((option) => option.rows.length > 0);
-      if (!next) break;
+      if (!next) {
+        // Rather than miss a break, whoever has no spot far enough from the ends of
+        // their shift gets it as far from them as it can go.
+        const stuck = remaining.filter((emp) => !shiftEdgeRelaxed.has(`${meta.id}\u0000${emp.id}`));
+        if (meta.template.shiftEdgeRequired && stuck.length) {
+          stuck.forEach((emp) => shiftEdgeRelaxed.add(`${meta.id}\u0000${emp.id}`));
+          continue;
+        }
+        break;
+      }
       const span = spanAt(meta, next.rows[0]);
       placeTask(meta, colOf(next.emp), next.rows[0], span, next.emp.id);
       remaining.splice(remaining.indexOf(next.emp), 1);

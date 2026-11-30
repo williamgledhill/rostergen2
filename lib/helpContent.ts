@@ -431,7 +431,7 @@ export const HELP_SECTIONS: HelpSection[] = [
           text("Open each break and turn on **Keep away from the start and end of a shift**, then choose how long, such as 45 minutes, and whether it's **Preferred** or **Required**. Autofill then avoids giving someone a break just after they start or just before they finish."),
           list(
             "**Preferred:** if the only other times would leave cover short, the break can still go nearer the edge. If someone's shift doesn't leave room, the break goes as far from the edge as its time range allows.",
-            "**Required:** the break never goes nearer the edge. If someone's shift doesn't leave room, they don't get that break, and Autofill lists them in its note. For example, with an afternoon break from 2:15pm and a shift ending at 2:30pm, there's no spot 45 minutes before the end."
+            "**Required:** the break never goes nearer the edge for anyone whose shift has room. Someone on a short shift still gets their break, as far from the edge as it can go. For example, with an afternoon break from 2:15pm and a shift ending at 2:30pm, it goes at 2:15pm."
           ),
         ],
       },

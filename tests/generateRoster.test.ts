@@ -865,29 +865,28 @@ describe("generateAutofillRoster", () => {
       }
     });
 
-    it("leaves the break out rather than break a required distance from the shift edge", () => {
-      const people = [person("1", "09:00", "17:00"), person("2", "09:00", "14:30")];
-      const afternoon = (shiftEdgeRequired: boolean) =>
-        template({
-          id: "afternoon",
-          name: "Afternoon Break",
-          durationMinutes: 15,
-          minPerEmployeePerDay: 1,
-          maxPerEmployeePerDay: 1,
-          maxConcurrentPerTimeslot: 1,
-          regularDayWindows: { Wed: { start: "14:15", end: "16:00" } },
-          shiftEdgeMinutes: 45,
-          shiftEdgeRequired,
-        });
+    it("keeps a required distance from the shift edge, but still gives early finishers their break", () => {
+      // Person 2 finishes at 14:30, so their only spot is 14:15, at the very end of the shift.
+      const people = [person("1", "09:00", "17:00"), person("2", "09:00", "14:30"), person("3", "09:00", "16:00")];
+      const afternoon = template({
+        id: "afternoon",
+        name: "Afternoon Break",
+        durationMinutes: 15,
+        minPerEmployeePerDay: 1,
+        maxPerEmployeePerDay: 1,
+        maxConcurrentPerTimeslot: 1,
+        regularDayWindows: { Wed: { start: "14:15", end: "16:00" } },
+        shiftEdgeMinutes: 45,
+        shiftEdgeRequired: true,
+      });
       for (const variant of VARIANTS) {
-        const preferred = run({ people, variant, templates: [afternoon(false), desk, gallery] });
-        expect(preferred.tasks.filter((t) => t.type === "afternoon")).toHaveLength(2);
-
-        const required = run({ people, variant, templates: [afternoon(true), desk, gallery] });
-        const breaks = required.tasks.filter((t) => t.type === "afternoon");
-        expect(breaks.map((t) => t.employeeId)).toEqual(["1"]);
-        expect(breaks[0].startRow + breaks[0].span).toBeLessThanOrEqual(rowOf("17:00") - 3);
-        expect(required.notice?.messages.join(" ")).toContain("Afternoon Break: Person 2");
+        const { tasks, notice } = run({ people, variant, templates: [afternoon, desk, gallery] });
+        const breakOf = (id: string) => tasks.find((t) => t.type === "afternoon" && t.employeeId === id);
+        expect(breakOf("2")?.startRow).toBe(rowOf("14:15"));
+        // Everyone whose shift has room keeps the full 45 minutes.
+        expect(breakOf("1")!.startRow + 1).toBeLessThanOrEqual(rowOf("17:00") - 3);
+        expect(breakOf("3")!.startRow + 1).toBeLessThanOrEqual(rowOf("16:00") - 3);
+        expect(notice?.messages.join(" ") ?? "").not.toContain("Afternoon Break");
       }
     });
 

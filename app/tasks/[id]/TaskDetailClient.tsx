@@ -799,7 +799,7 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
               </div>
               <p className="mt-2 text-[13px] text-[var(--text-muted)]">
                 {task.shiftEdgeRequired
-                  ? "Autofill never places it closer than this. If someone's shift has no such spot, they don't get it that day, and Autofill says so."
+                  ? "Autofill never places it closer than this for anyone whose shift has room. Someone on a short shift (say, finishing just after the afternoon break can start) still gets it, as far from the end as it can go."
                   : "Autofill keeps to this where it can. If the only other times would leave cover short, it may still go closer."}
               </p>
             </SettingRow>
