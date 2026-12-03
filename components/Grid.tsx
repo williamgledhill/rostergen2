@@ -1,6 +1,6 @@
 "use client";
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Settings2 } from "lucide-react";
+import { Settings2, UserPlus, X } from "lucide-react";
 import Block from "@/components/Block";
 import EmployeeHoursPopover from "@/components/roster/EmployeeHoursPopover";
 import EmployeePickerDialog from "@/components/roster/EmployeePickerDialog";
@@ -24,6 +24,7 @@ import {
   cloneTasks,
   consumeOverlappedTasks,
   encodeSchoolToursAsTasks,
+  describeSchoolTour,
   isSameEmployee,
   isMergeableTask,
   lockedBoundsAround,
@@ -520,14 +521,52 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
     [peopleById, peopleByName, rosterDate, dayStartMin, dayEndMin]
   );
 
-  const addEmployee = useCallback(
-    (person: Person) => {
+  const addEmployees = useCallback(
+    (toAdd: Person[]) => {
       const prevEmployees = employeesRef.current;
-      if (prevEmployees.some((emp) => isSameEmployee(emp, person))) return;
-      applyRosterState([...prevEmployees, { id: person.id, name: person.name }], tasksRef.current);
+      const fresh = toAdd.filter((person) => !prevEmployees.some((emp) => isSameEmployee(emp, person)));
+      if (!fresh.length) return;
+      applyRosterState(
+        [...prevEmployees, ...fresh.map((person) => ({ id: person.id, name: person.name }))],
+        tasksRef.current
+      );
     },
     [applyRosterState]
   );
+  const addEmployee = useCallback((person: Person) => addEmployees([person]), [addEmployees]);
+
+  // People whose schedule has them working today but who aren't on this day's roster:
+  // the day was saved before their schedule changed, or they were taken off it.
+  // Who was knowingly left off (say, on leave), remembered in this browser for the day.
+  const leftOffKey = `rosterplanner:left-off:${rosterDateId}`;
+  const [leftOffIds, setLeftOffIds] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(leftOffKey) || "[]");
+      setLeftOffIds(Array.isArray(stored) ? stored.map(String) : []);
+    } catch {
+      setLeftOffIds([]);
+    }
+  }, [leftOffKey]);
+  const missingPeople = useMemo(
+    () =>
+      people.filter(
+        (person) =>
+          getDayScheduleForDate(person, rosterDate).enabled &&
+          !employees.some((emp) => isSameEmployee(emp, person)) &&
+          !leftOffIds.includes(String(person.id))
+      ),
+    [people, rosterDate, employees, leftOffIds]
+  );
+  const leaveMissingOff = useCallback(() => {
+    const next = [...leftOffIds, ...missingPeople.map((person) => String(person.id))];
+    setLeftOffIds(next);
+    try {
+      window.localStorage.setItem(leftOffKey, JSON.stringify(next));
+    } catch {
+      // Without storage the banner just comes back next time.
+    }
+  }, [leftOffIds, missingPeople, leftOffKey]);
 
   const removeEmployee = useCallback(
     async (id: string | number, options?: { skipConfirm?: boolean }) => {
@@ -563,7 +602,8 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
   const removeEmployeeFromPicker = useCallback(
     (person: Person) => {
       const target = employeesRef.current.find((employee) => isSameEmployee(employee, person));
-      if (target) void removeEmployee(target.id, { skipConfirm: true });
+      // Ask first: one click in the list would otherwise take them and their tasks off the day.
+      if (target) void removeEmployee(target.id);
     },
     [removeEmployee]
   );
@@ -622,11 +662,20 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
         rowsToAdd = importedRows.map((row) => ({ ...row, rosterDateId }));
       }
 
-      const tourKey = (tour: Omit<SchoolTourEntry, "id">) =>
-        `${tour.rosterDateId}|${tour.startTime}|${tour.schoolName.toLowerCase()}|${tour.studentCount}`;
-      const toursByKey = new Map(schoolToursRef.current.map((tour) => [tourKey(tour), tour]));
-      rowsToAdd.forEach((row) => {
-        if (!toursByKey.has(tourKey(row))) toursByKey.set(tourKey(row), { id: createId(), ...row });
+      // Bookings match on date, time, school and size; two the same (say, unnamed
+      // tours of the same size at the same time) are told apart by their order.
+      const keyed = <T extends Omit<SchoolTourEntry, "id">>(tours: T[]) => {
+        const seen = new Map<string, number>();
+        return tours.map((tour) => {
+          const base = `${tour.rosterDateId}|${tour.startTime}|${tour.schoolName.toLowerCase()}|${tour.studentCount}`;
+          const nth = (seen.get(base) ?? 0) + 1;
+          seen.set(base, nth);
+          return [`${base}#${nth}`, tour] as const;
+        });
+      };
+      const toursByKey = new Map<string, SchoolTourEntry>(keyed(schoolToursRef.current));
+      keyed(rowsToAdd).forEach(([key, row]) => {
+        if (!toursByKey.has(key)) toursByKey.set(key, { id: createId(), ...row });
       });
       setSchoolToursState(sortSchoolTours(Array.from(toursByKey.values())));
       notify({
@@ -850,7 +899,7 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
         dayNotes: dayNotes?.trim() ? dayNotes.trim().split(/\r?\n/).filter((line) => line.trim()) : [],
         notes: sortSchoolTours([...schoolTours]).map(
           (tour, index) =>
-            `${schoolTourLabel(index)}: ${formatShortTime(tour.startTime)} ${tour.schoolName} (${tour.studentCount} students)`
+            `${schoolTourLabel(index)}: ${describeSchoolTour(tour, formatShortTime)}`
         ),
       });
       downloadWorkbook(buffer as ArrayBuffer, title);
@@ -1128,8 +1177,36 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
     row += span;
   }
 
+  const missingNames = missingPeople.map((person) => person.name);
+  const missingList =
+    missingNames.length > 1 ? `${missingNames.slice(0, -1).join(", ")} and ${missingNames[missingNames.length - 1]}` : missingNames[0];
+
   return (
     <div className="flex flex-col gap-3">
+      {missingPeople.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-3 rounded-[var(--radius-lg)] border border-amber-200 bg-[var(--warning-soft)] px-4 py-2.5"
+        >
+          <UserPlus className="h-[18px] w-[18px] shrink-0 text-[var(--warning)]" aria-hidden="true" />
+          <p className="min-w-0 flex-1 text-[13.5px] text-amber-950">
+            <span className="font-medium">{missingList}</span> {missingNames.length === 1 ? "is" : "are"} rostered on
+            today but not on this day&apos;s roster.
+          </p>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => addEmployees(missingPeople)}>
+            Add {missingNames.length === 1 ? missingNames[0] : "them"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm btn-icon -mr-1"
+            onClick={leaveMissingOff}
+            aria-label="Leave them off this day"
+            title="Leave them off this day"
+          >
+            <X />
+          </button>
+        </div>
+      )}
       <div
         ref={containerRef}
         className="card max-h-[calc(100vh-228px)] min-h-[320px] w-full overflow-auto"

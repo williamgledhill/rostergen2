@@ -31,13 +31,13 @@ export default function SchoolTourList({
           <li key={tour.id} className="group inline-flex items-center gap-1">
             <span className="font-medium text-[var(--text)]">{schoolTourLabel(index)}:</span>
             <span className="tabular-nums">{formatShortTime(tour.startTime)}</span>
-            <span>{tour.schoolName}</span>
+            {tour.schoolName && <span>{tour.schoolName}</span>}
             <span>({tour.studentCount} students)</span>
             <button
               type="button"
               className="ml-0.5 rounded p-0.5 opacity-40 hover:bg-[var(--surface-muted)] hover:opacity-100 focus-visible:opacity-100"
               onClick={() => onRemove(tour.id)}
-              aria-label={`Remove ${tour.schoolName}`}
+              aria-label={`Remove ${schoolTourLabel(index)}`}
             >
               <X className="h-3 w-3" />
             </button>

@@ -55,6 +55,18 @@ describe("school tour records", () => {
     expect(gridTasks.map((t) => t.id)).toEqual(["t1"]);
     expect(schoolTours.map((t) => t.schoolName)).toEqual(["Alpha", "Beta"]);
   });
+
+  it("keep tours without a school name", () => {
+    const tours = [
+      { id: "a", rosterDateId: "2026-09-30", startTime: "09:30", schoolName: "", studentCount: 31 },
+      { id: "b", rosterDateId: "2026-09-30", startTime: "09:30", schoolName: "", studentCount: 31 },
+    ];
+    const { schoolTours } = splitGridTasksAndSchoolTours(encodeSchoolToursAsTasks(tours));
+    expect(schoolTours.map((t) => [t.id, t.schoolName, t.studentCount])).toEqual([
+      ["a", "", 31],
+      ["b", "", 31],
+    ]);
+  });
 });
 
 describe("buildRosterSaveSignature", () => {

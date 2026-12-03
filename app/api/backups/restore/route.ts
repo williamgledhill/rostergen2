@@ -3,7 +3,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 import { jsonError, parseJsonBody } from "@/lib/apiHelpers";
 import { parseBackupData, readBackup, restoreBackup } from "@/lib/backups";
-import { CACHE_TAGS } from "@/lib/cacheTags";
+import { CACHE_TAGS, EXPIRE_NOW } from "@/lib/cacheTags";
 import { runAdminAction } from "@/lib/userAdminRoute";
 
 const restoreSchema = z.union([
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
       result = await restoreBackup(actor, parseBackupData(body.data.data), { fileName: body.data.fileName });
     }
 
-    Object.values(CACHE_TAGS).forEach((tag) => revalidateTag(tag, "max"));
+    Object.values(CACHE_TAGS).forEach((tag) => revalidateTag(tag, EXPIRE_NOW));
     revalidatePath("/", "layout");
     return NextResponse.json({ ok: true, ...result });
   });

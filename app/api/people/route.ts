@@ -3,7 +3,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 import { dateIdSchema, jsonError, parseJsonBody, serverError, timeSchema } from "@/lib/apiHelpers";
 import { enforceSameOrigin, requireSession } from "@/lib/apiAuth";
-import { CACHE_TAGS } from "@/lib/cacheTags";
+import { CACHE_TAGS, EXPIRE_NOW } from "@/lib/cacheTags";
 import { ALL_DAYS, type WeeklySchedule } from "@/lib/people";
 import { deletePerson, getPeople, getPerson, upsertPerson } from "@/lib/peopleStore";
 import { removePersonFromQualifiedLists } from "@/lib/taskTemplatesStore";
@@ -34,7 +34,7 @@ const personPayloadSchema = z.object({
 });
 
 function revalidatePeople() {
-  revalidateTag(CACHE_TAGS.people, "max");
+  revalidateTag(CACHE_TAGS.people, EXPIRE_NOW);
   revalidatePath("/editor");
   revalidatePath("/people");
 }
@@ -99,7 +99,7 @@ export async function DELETE(req: Request) {
     await deletePerson(id);
     await removePersonFromQualifiedLists(id);
     revalidatePeople();
-    revalidateTag(CACHE_TAGS.tasks, "max");
+    revalidateTag(CACHE_TAGS.tasks, EXPIRE_NOW);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return serverError(err, "Could not delete this person.");

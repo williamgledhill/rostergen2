@@ -114,25 +114,21 @@ export function parseSchoolTourWorkbook(buffer: ArrayBuffer): ImportedSchoolTour
 
   const dateIndex = headerMap.get("date");
   const timeIndex = headerMap.get("time");
+  // School names are optional (they can be left out for child safety).
   const schoolIndex = headerMap.get("school");
   const studentsIndex = headerMap.get("students");
-  if (
-    dateIndex === undefined ||
-    timeIndex === undefined ||
-    schoolIndex === undefined ||
-    studentsIndex === undefined
-  ) {
-    throw new Error("The workbook must include Date, Time, School, and Students columns.");
+  if (dateIndex === undefined || timeIndex === undefined || studentsIndex === undefined) {
+    throw new Error("The workbook must include Date, Time and Students columns. A School column is optional.");
   }
 
   const imported: ImportedSchoolTour[] = [];
   rows.slice(1).forEach((row) => {
     const rosterDateId = parseExcelDate(row[dateIndex]);
     const startTime = parseExcelTime(row[timeIndex]);
-    const schoolName = String(row[schoolIndex] ?? "").trim();
+    const schoolName = schoolIndex === undefined ? "" : String(row[schoolIndex] ?? "").trim();
     const studentCount = parseStudentCount(row[studentsIndex]);
 
-    if (!rosterDateId || !startTime || !schoolName || studentCount === null) return;
+    if (!rosterDateId || !startTime || studentCount === null) return;
     imported.push({
       rosterDateId,
       startTime,

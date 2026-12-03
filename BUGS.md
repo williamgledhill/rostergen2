@@ -1,0 +1,22 @@
+# Bug register
+
+Every reported problem, what caused it and what was done. Newest first.
+Add a row when a report comes in, even before it's fixed.
+
+**Status:** Open (not looked at yet) · Investigating · Fixed (shipped) · Won't fix (with the reason).
+
+| # | Logged | Report | Cause | Fix | Status |
+|---|----------|--------|-------|-----|--------|
+| 9 | 3 Dec 2026 | School names shouldn't be required when importing tour bookings (child safety). | The import insisted on a School column and skipped any row without a name. Saved rosters also dropped tours with no name. | The School column is now optional, and blank names are fine. Tours without a name are listed by number, time and size. Two unnamed tours at the same time and size are kept as separate tours. | Fixed |
+| 8 | 3 Dec 2026 | Tasks limited to 30 minutes come out as 1 hour or more. | Two parts of Autofill broke the "longest time in one go" limit to avoid 15-minute pieces. When one slot was left before a fixed task, the block ran a slot long. The tidy-up step then joined pieces into stints of up to 90 minutes. | The longest time is now a firm limit. Autofill moves breaks, lunch and admin a slot or two so the time between them splits into whole stints, then re-cuts that time into stints. Some 15-minute pieces can't be avoided while the shortest and longest times are both 30 minutes; see the note below. | Fixed |
+| 7 | 3 Dec 2026 | People who should be on the roster are missing, though their schedules are right, and have to be added by hand. | A day's staff list is fixed when the day is first opened, so later schedule changes never reached it. Ksenia's schedule change on 29 Nov missed 1–4 Dec, for example. Removing someone from the "People on this day" list took one click, with no question, and deleted their tasks. Cached data could also show the old schedule on the first load after an edit. | A banner on the day now names anyone rostered on but missing, with an **Add** button. Choosing "Leave them off" hides it for that day in that browser. Removing someone from the list now asks first. Edits to people, tasks, settings and rosters show up on the very next load. | Fixed |
+| 6 | 30 Nov 2026 | Early finishers miss out on their afternoon break. | A *required* gap from the end of the shift ruled out every possible slot for short shifts. | The required gap applies only when the shift has room for it. Otherwise the break goes as far from the shift's end as it can. Late starters keep their morning break the same way. | Fixed |
+| 5 | 30 Nov 2026 | Lots of 15-minute pieces ("abominations") on the roster. | Floor tasks had no shortest time in one go. Front Desk was also set to a fixed 15 minutes. | A "Shortest time in one go" setting was added, and Front Desk, Coin Designer, Factory, Stories and Gallery were set to 30 minutes. Autofill joins leftover pieces. | Fixed |
+| 4 | 30 Nov 2026 | Two people on Survey at the same time. | Survey allowed more than one person at a time. | Survey was set to 1 person at a time. Days saved before then need Autofill re-run. | Fixed |
+| 3 | 30 Nov 2026 | Admin missing next to the morning break. | Admin could go after either break and was being squeezed out. | Room is kept for admin beside the break that runs that day. | Fixed |
+| 2 | 30 Nov 2026 | Lunches not in order of shift start. | Nothing ordered lunches by who started first. | An "Earlier starters go first" setting was added and turned on for Lunch. | Fixed |
+| 1 | 23 Nov 2026 | Breaks too close to the start or end of a shift. | Nothing kept breaks away from shift edges. | A "Distance from shift edges" setting (preferred or required) was added. Morning and afternoon breaks were set to at least 45 minutes. | Fixed |
+
+## Notes
+
+- **15-minute pieces vs the 30-minute limit (#8).** Breaks are 15 minutes long, so some gaps between them are an odd number of 15-minute slots. When a task's shortest and longest times are both 30 minutes, such a gap can't be filled with whole stints. It's either a 15-minute piece or a 45-minute stint. Autofill now always keeps to the longest time and leaves the 15-minute piece. In testing on 1–8 Dec, there were about 19 pieces per roster, against about 10 before. Back then, stints of 45–90 minutes were also allowed. If a 45-minute stint is better than a 15-minute piece, set **Longest time in one go** to 45 minutes on those tasks. That brought it down to about 6.5 pieces per roster, with nothing over 45 minutes.

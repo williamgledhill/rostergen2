@@ -3,7 +3,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 import { jsonError, parseJsonBody, serverError, timeSchema } from "@/lib/apiHelpers";
 import { enforceSameOrigin, requireSession } from "@/lib/apiAuth";
-import { CACHE_TAGS } from "@/lib/cacheTags";
+import { CACHE_TAGS, EXPIRE_NOW } from "@/lib/cacheTags";
 import { DAY_KEYS } from "@/lib/settingsDefaults";
 import {
   addTaskTemplate,
@@ -76,7 +76,7 @@ function filterDayKeyedRecord<T>(input: Record<string, T> | undefined) {
 }
 
 function revalidateTemplates() {
-  revalidateTag(CACHE_TAGS.tasks, "max");
+  revalidateTag(CACHE_TAGS.tasks, EXPIRE_NOW);
   revalidatePath("/editor");
   revalidatePath("/tasks");
 }

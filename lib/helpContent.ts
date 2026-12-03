@@ -223,7 +223,7 @@ export const HELP_SECTIONS: HelpSection[] = [
             "Press **Autofill**. Each school tour is placed at its booked time."
           ),
           list(
-            "The file must be an Excel file (.xlsx) with **Date**, **Time**, **School** and **Students** columns.",
+            "The file must be an Excel file (.xlsx) with **Date**, **Time** and **Students** columns. A **School** column is optional: leave it out, or leave names blank, and the tours are listed by number, time and size only.",
             "Only bookings for the day you're on are added. Others in the file are left out.",
             "The imported tours are listed below the grid. Use the × next to one to remove it."
           ),

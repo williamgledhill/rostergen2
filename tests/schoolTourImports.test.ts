@@ -49,13 +49,33 @@ describe("parseSchoolTourWorkbook", () => {
     ]);
   });
 
+  it("doesn't need school names, with or without a School column", () => {
+    const withoutColumn = buildWorkbookBuffer([
+      ["Date", "Time", "Students"],
+      [46136, 0.375, 40],
+      [46136, 0.375, 40],
+    ]);
+    expect(parseSchoolTourWorkbook(withoutColumn)).toEqual([
+      { rosterDateId: "2026-04-24", startTime: "09:00", schoolName: "", studentCount: 40 },
+      { rosterDateId: "2026-04-24", startTime: "09:00", schoolName: "", studentCount: 40 },
+    ]);
+
+    const blankNames = buildWorkbookBuffer([
+      ["Date", "Time", "School", "Students"],
+      [46136, 0.375, "", 25],
+    ]);
+    expect(parseSchoolTourWorkbook(blankNames)).toEqual([
+      { rosterDateId: "2026-04-24", startTime: "09:00", schoolName: "", studentCount: 25 },
+    ]);
+  });
+
   it("throws when required columns are missing", () => {
     const buffer = buildWorkbookBuffer([
       ["Date", "Program", "School"],
       [46136, "RAM - Guided School Program", "Oakhill Drive Public School"],
     ]);
 
-    expect(() => parseSchoolTourWorkbook(buffer)).toThrow(/Date, Time, School, and Students/);
+    expect(() => parseSchoolTourWorkbook(buffer)).toThrow(/Date, Time and Students/);
   });
 
   it("reads text times with seconds, as in the daily runsheet", () => {

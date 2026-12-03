@@ -3,7 +3,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 import { dateIdSchema, jsonError, parseJsonBody, serverError, timeSchema } from "@/lib/apiHelpers";
 import { enforceSameOrigin, requireSession } from "@/lib/apiAuth";
-import { CACHE_TAGS } from "@/lib/cacheTags";
+import { CACHE_TAGS, EXPIRE_NOW } from "@/lib/cacheTags";
 import { formatFullDay, parseLocalId } from "@/lib/dateUtils";
 import { ensureRecentAutomaticBackup } from "@/lib/backups";
 import { getRosterById, saveRosterEntry } from "@/lib/rosters";
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
       people: employees.length,
     });
 
-    revalidateTag(CACHE_TAGS.rosters, "max");
+    revalidateTag(CACHE_TAGS.rosters, EXPIRE_NOW);
     revalidatePath("/editor");
     revalidatePath("/rosters");
     revalidatePath(`/rosters/months/${date.slice(0, 7)}`);

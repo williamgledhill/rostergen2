@@ -3,7 +3,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 import { parseJsonBody, serverError, timeSchema } from "@/lib/apiHelpers";
 import { enforceSameOrigin, requireSession } from "@/lib/apiAuth";
-import { CACHE_TAGS } from "@/lib/cacheTags";
+import { CACHE_TAGS, EXPIRE_NOW } from "@/lib/cacheTags";
 import { getSettings, saveSettings } from "@/lib/settings";
 import { DAY_KEYS, DEFAULT_SETTINGS, MAX_TOUR_GAP_MINUTES } from "@/lib/settingsDefaults";
 
@@ -42,8 +42,8 @@ export async function PUT(request: Request) {
 
   try {
     const saved = await saveSettings(body.data);
-    revalidateTag(CACHE_TAGS.settings, "max");
-    revalidateTag(CACHE_TAGS.rosters, "max");
+    revalidateTag(CACHE_TAGS.settings, EXPIRE_NOW);
+    revalidateTag(CACHE_TAGS.rosters, EXPIRE_NOW);
     revalidatePath("/editor");
     revalidatePath("/rosters");
     revalidatePath("/settings");

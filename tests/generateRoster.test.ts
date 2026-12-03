@@ -983,27 +983,51 @@ describe("generateAutofillRoster", () => {
       }
     });
 
-    it("still joins scraps up around breaks, a 45-minute stint rather than a 15-minute one", () => {
+    it("never runs past the longest time in one go, even to avoid a 15-minute scrap", () => {
       const people = [person("1"), person("2"), person("3"), person("4")];
       const breaks = { durationMinutes: 15, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, maxConcurrentPerTimeslot: 2 };
-      const templates = (shortest: number) => [
+      const templates = (longest: number) => [
         template({ id: "morning", ...breaks, regularDayWindows: { Wed: { start: "10:15", end: "11:15" } } }),
         template({ id: "afternoon", ...breaks, regularDayWindows: { Wed: { start: "14:15", end: "15:15" } } }),
-        template({ id: "desk", mustManned: true, ...stint, minConsecutiveMinutes: shortest }),
-        template({ id: "coin", ...stint, minConsecutiveMinutes: shortest }),
-        template({ id: "factory", ...stint, minConsecutiveMinutes: shortest }),
+        template({ id: "desk", mustManned: true, ...stint, maxConsecutiveMinutes: longest }),
+        template({ id: "coin", ...stint, maxConsecutiveMinutes: longest }),
+        template({ id: "factory", ...stint, maxConsecutiveMinutes: longest }),
       ];
-      let scrapsBefore = 0;
-      let scrapsAfter = 0;
+      const floor = ["desk", "coin", "factory"];
+      let scraps45 = 0;
       for (const variant of VARIANTS) {
-        scrapsBefore += stints(run({ people, variant, templates: templates(0) }).tasks, ["desk", "coin", "factory"]).filter((r) => r.span < 2).length;
-        const { tasks, notice } = run({ people, variant, templates: templates(30) });
-        expect(notice).toBeNull();
-        scrapsAfter += stints(tasks, ["desk", "coin", "factory"]).filter((r) => r.span < 2).length;
+        const at30 = run({ people, variant, templates: templates(30) });
+        expect(at30.notice).toBeNull();
+        expect(stints(at30.tasks, floor).filter((r) => r.span > 2)).toEqual([]);
+
+        const at45 = run({ people, variant, templates: templates(45) });
+        expect(at45.notice).toBeNull();
+        expect(stints(at45.tasks, floor).filter((r) => r.span > 3)).toEqual([]);
+        scraps45 += stints(at45.tasks, floor).filter((r) => r.span < 2).length;
       }
-      // Nearly all join up; one can be left where nobody else is free to swap.
-      expect(scrapsAfter).toBeLessThanOrEqual(1);
-      expect(scrapsBefore).toBeGreaterThan(scrapsAfter * 5);
+      // With room for a 45-minute stint, nearly every scrap joins up.
+      expect(scraps45).toBeLessThanOrEqual(1);
+    });
+
+    it("moves a break a slot along so the time either side holds whole stints", () => {
+      const people = [person("1")];
+      const templates = [
+        template({
+          id: "lunch",
+          durationMinutes: 30,
+          minPerEmployeePerDay: 1,
+          maxPerEmployeePerDay: 1,
+          regularDayWindows: { Wed: { start: "12:15", end: "13:15" } },
+        }),
+        template({ id: "coin", ...stint, maxConcurrentPerTimeslot: 0 }),
+        template({ id: "factory", ...stint, maxConcurrentPerTimeslot: 0 }),
+      ];
+      for (const variant of VARIANTS) {
+        const { tasks, notice } = run({ people, variant, templates });
+        expect(notice).toBeNull();
+        const runs = stints(tasks, ["coin", "factory"]);
+        expect(runs.filter((r) => r.span !== 2)).toEqual([]);
+      }
     });
 
     it("only fills spare time with tasks switched on as floor tasks", () => {

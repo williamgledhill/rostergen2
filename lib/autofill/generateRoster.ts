@@ -935,7 +935,8 @@ function buildRoster(
   const placeSchoolTour = (meta: TemplateMeta, schoolTour: SchoolTourEntry, index: number) => {
     // Blocks are numbered by start time; the school names are listed under the roster.
     const tourLabel = schoolTourLabel(index);
-    const failed = () => importedSchoolTourFailures.push(`${tourLabel} (${schoolTour.schoolName})`);
+    const failed = () =>
+      importedSchoolTourFailures.push(schoolTour.schoolName ? `${tourLabel} (${schoolTour.schoolName})` : tourLabel);
     const mainStartRow = rowFromTime(schoolTour.startTime, "floor");
     if (mainStartRow === null) return failed();
     const startRow = mainStartRow - Math.max(0, Math.round((meta.waitingMinutes || 0) / 15));
@@ -1534,9 +1535,15 @@ function buildRoster(
       if (!span) return [];
       if (!ignoreConsecutiveLimit && exceedsConsecutiveLimit(meta, col, { startRow: row, span })) return [];
       // Don't leave a single slot before the next fixed thing, too short for any
-      // task with a shortest time in one go: run one slot longer instead.
+      // task with a shortest time in one go: run one slot longer instead, as long
+      // as that stays within the task's longest time in one go.
       const freeAfter = Math.min(freeUntil - pairedRowsAfter(meta, emp.id), rangeEnd) - (row + span);
-      const fullSpan = meta.allowShrink && meta.minConsecutiveSpan > 1 && freeAfter === 1 ? span + 1 : span;
+      const canRunLonger =
+        meta.allowShrink &&
+        meta.minConsecutiveSpan > 1 &&
+        freeAfter === 1 &&
+        !exceedsConsecutiveLimit(meta, col, { startRow: row, span: span + 1 });
+      const fullSpan = canRunLonger ? span + 1 : span;
       const range = { startRow: row, span: fullSpan };
       if (board.exceedsConcurrentLimit(meta.id, range, meta.maxConcurrentPerTimeslot)) return [];
       if (!getPairedRanges(meta, range, emp.id).every((paired) => isFree(emp, paired.range))) return [];
@@ -1550,6 +1557,8 @@ function buildRoster(
         {
           meta,
           span: fullSpan,
+          // Shorter than its shortest time in one go, and not carrying on a stint.
+          short: runSoFar === 0 && fullSpan < meta.minConsecutiveSpan,
           capped,
           // They've only just started it: carry on until its shortest time in one go.
           belowMinimum: runSoFar > 0 && runSoFar < meta.minConsecutiveSpan,
@@ -1566,6 +1575,8 @@ function buildRoster(
   type FloorOption = ReturnType<typeof floorOptionsFor>[number];
   const compareFloorOptions = (a: FloorOption, b: FloorOption) =>
     Number(b.belowMinimum) - Number(a.belowMinimum) ||
+    // A slot too short for a task's shortest time in one go goes to a task without one (like Roam).
+    Number(a.short) - Number(b.short) ||
     // Capped floor tasks with room come first; uncapped ones only soak up what's left.
     Number(a.capped === false) - Number(b.capped === false) ||
     a.load - b.load ||
@@ -1625,6 +1636,11 @@ function buildRoster(
 
   const fillTemplateIds = new Set(fillTemplates.map((meta) => meta.id));
   const metaById = new Map(templatesToSchedule.map((meta) => [meta.id, meta]));
+  /** Tasks placed beside another (like admin after a break), which only move along with it. */
+  const pairedMetaById = new Map(
+    [...Array.from(pairedMetasByAnchor.values()).flat(), ...eitherPairedMetas.map((entry) => entry.meta)].map((meta) => [meta.id, meta])
+  );
+  const anyMetaFor = (type: string) => metaById.get(type) ?? pairedMetaById.get(type);
   const empIdAt = (col: number) => employeeByCol.get(col)!.id;
   const countAs = (task: GridTask) => ({ templateId: task.type, empId: empIdAt(task.col) });
 
@@ -1684,7 +1700,7 @@ function buildRoster(
 
   /** The block keeps to its task's rules where it now sits. */
   const blockStillFits = (task: GridTask) => {
-    const meta = metaById.get(task.type);
+    const meta = anyMetaFor(task.type);
     const emp = employeeByCol.get(task.col);
     if (!meta || !emp) return false;
     const end = windowEndAt(meta, task.startRow);
@@ -2025,9 +2041,9 @@ function buildRoster(
     return !!meta && joinableIds.has(run.type) && run.span < meta.minConsecutiveSpan;
   };
   /**
-   * How far the day is from every stint's shortest and ideal time in one go. A
-   * stint cut short counts more than one that runs a slot over, so a 45-minute
-   * stint is preferred to a 15-minute scrap.
+   * How far the day is from every stint's shortest and longest time in one go.
+   * Running past the longest time counts far more than a stint cut short, so
+   * nothing is ever joined into a stint longer than its task allows.
    */
   const stintScore = () => {
     let score = 0;
@@ -2036,7 +2052,8 @@ function buildRoster(
         if (!joinableIds.has(run.type)) continue;
         const meta = metaById.get(run.type)!;
         if (run.span < meta.minConsecutiveSpan) score += 4;
-        if (meta.maxConsecutiveSpan > 0) score += Math.max(0, run.span - meta.maxConsecutiveSpan);
+        // The longest time in one go is a firm limit: never trade it for a longer stint.
+        if (meta.maxConsecutiveSpan > 0) score += 100 * Math.max(0, run.span - meta.maxConsecutiveSpan);
       }
     }
     return score;
@@ -2207,7 +2224,283 @@ function buildRoster(
     }
   };
 
+  /** Pairs of people whose order-by-shift-start tasks (like lunch) are the wrong way round. */
+  const startOrderScore = () => {
+    let count = 0;
+    for (const meta of templatesToSchedule.filter((entry) => entry.template.orderByShiftStart)) {
+      const placed = employees
+        .map((emp) => ({
+          start: getEmployeeWindow(emp)?.startRow ?? 0,
+          block: board.column(colOf(emp)).find((task) => task.type === meta.id && !isTaskLocked(task)),
+        }))
+        .filter((entry) => entry.block);
+      for (const a of placed) for (const b of placed) if (a.start < b.start && a.block!.startRow > b.block!.startRow) count += 1;
+    }
+    return count;
+  };
+
+  /** A block that may be moved a slot or two along to make room: not a floor task, tour, set-time or all-staff one. */
+  const isNudgeableBlock = (task: GridTask) => {
+    const meta = anyMetaFor(task.type);
+    return (
+      !!meta &&
+      !isTaskLocked(task) &&
+      !joinableIds.has(task.type) &&
+      !meta.hasFixedTimes &&
+      !meta.fixedTimeBlock &&
+      !meta.attendedByAll &&
+      !meta.overwriteExistingTasks &&
+      !meta.protectsTourWindow &&
+      !isTourMeta(meta)
+    );
+  };
+
+  /** Groups of back-to-back nudgeable blocks in the column (like admin and a break), which move as one. */
+  const nudgeUnitsIn = (col: number) => {
+    const units: GridTask[][] = [];
+    for (const task of [...board.column(col)].sort((a, b) => a.startRow - b.startRow)) {
+      if (!isNudgeableBlock(task)) continue;
+      const last = units[units.length - 1];
+      const lastTask = last?.[last.length - 1];
+      if (lastTask && lastTask.startRow + lastTask.span === task.startRow) last.push(task);
+      else units.push([task]);
+    }
+    return units;
+  };
+  const NUDGE_SHIFTS = [-1, 1, -2, 2];
+
+  /**
+   * Moves the group of blocks along by `shift` slots, swapping with the floor
+   * blocks there (which may change task, so they join up well where they land).
+   * Keeps the move if it fits every rule and `accept` agrees; otherwise undoes it.
+   */
+  const tryNudge = (col: number, unit: GridTask[], shift: number, accept: () => boolean) => {
+    const emp = employeeByCol.get(col)!;
+    const start = unit[0].startRow;
+    const end = unit[unit.length - 1].startRow + unit[unit.length - 1].span;
+    // The slots the group moves into; their floor blocks move to the slots it leaves.
+    const entered = shift > 0 ? { startRow: end, span: shift } : { startRow: start + shift, span: -shift };
+    const there = movableBlocksIn(col, entered, isJoinableBlock);
+    if (!there) return false;
+    const edgeOf = (task: GridTask, row: number) =>
+      getShiftEdgePenalty(anyMetaFor(task.type)!, emp, { startRow: row, span: task.span });
+    const edgeBefore = unit.reduce((sum, task) => sum + edgeOf(task, task.startRow), 0);
+    const edgeAfter = unit.reduce((sum, task) => sum + edgeOf(task, task.startRow + shift), 0);
+    if (edgeAfter > edgeBefore) return false;
+    const offset = shift > 0 ? start - end : end - start;
+    for (const toType of [undefined, ...joinableIds]) {
+      if (toType !== undefined && there.every((task) => task.type === toType)) continue;
+      // After an earlier try was undone, the same blocks are back under the same ids.
+      const current = (task: GridTask) => board.column(col).find((entry) => entry.id === task.id) ?? task;
+      const undo = applyMoves([
+        ...unit.map((task) => ({ task: current(task), toCol: col, toRow: task.startRow + shift })),
+        ...there.map((task) => ({ task: current(task), toCol: col, toRow: task.startRow + offset, toType })),
+      ]);
+      if (!undo) continue;
+      if (!accept()) {
+        undo();
+        continue;
+      }
+      // Keep the record of what was placed alongside each moved block.
+      const find = (type: string, row: number) => board.column(col).find((entry) => entry.type === type && entry.startRow === row);
+      for (const task of unit) {
+        const paired = pairedTasksByAnchor.get(task.id);
+        if (!paired) continue;
+        pairedTasksByAnchor.delete(task.id);
+        const moved = find(task.type, task.startRow + shift);
+        if (!moved) continue;
+        pairedTasksByAnchor.set(
+          moved.id,
+          paired.flatMap((entry) => {
+            const placedPair = find(entry.task.type, entry.task.startRow + shift);
+            return placedPair ? [{ meta: entry.meta, task: placedPair }] : [];
+          })
+        );
+      }
+      return true;
+    }
+    return false;
+  };
+
+  // Floor time between fixed blocks, re-cut into whole stints.
+  const joinableMetas = () => [...joinableIds].map((id) => metaById.get(id)!).filter(Boolean);
+  /** Shortest and longest stints any floor task allows, in rows. */
+  const stintRange = () => {
+    const metas = joinableMetas();
+    return {
+      shortest: Math.min(...metas.map((meta) => Math.max(1, meta.minConsecutiveSpan))),
+      longest: Math.max(...metas.map((meta) => (meta.maxConsecutiveSpan > 0 ? meta.maxConsecutiveSpan : Infinity))),
+    };
+  };
+  /** How many stints a stretch of floor time splits into, or null if it can't be split into whole ones. */
+  const stintCountFor = (length: number) => {
+    const { shortest, longest } = stintRange();
+    for (let count = 1; count <= length; count += 1) {
+      if (count * longest >= length) return count * shortest <= length ? count : null;
+    }
+    return null;
+  };
+  /** Stretches of the person's day filled with floor blocks autofill may change. */
+  const floorStretchesIn = (col: number) => {
+    const stretches: RowRange[] = [];
+    const window = getEmployeeWindow(employeeByCol.get(col)!);
+    if (!window) return stretches;
+    for (let row = window.startRow; row < window.endRow; row += 1) {
+      const task = taskAt(col, row);
+      if (!task || !isJoinableBlock(task)) continue;
+      const last = stretches[stretches.length - 1];
+      if (last && last.startRow + last.span === row) last.span += 1;
+      else stretches.push({ startRow: row, span: 1 });
+    }
+    return stretches;
+  };
+  const unsplittableStretches = (col: number) => floorStretchesIn(col).filter((stretch) => stintCountFor(stretch.span) === null).length;
+
+  /**
+   * Re-cuts a stretch of floor time into whole stints, each a task that allows
+   * its length and has room then, keeping as much of what each slot was as it
+   * can. Returns how to undo it, or null if it can't be done.
+   */
+  const recutStretch = (col: number, stretch: RowRange) => {
+    const count = stintCountFor(stretch.span);
+    if (count === null) return null;
+    const emp = employeeByCol.get(col)!;
+    if (!movableBlocksIn(col, stretch, isJoinableBlock)) return null;
+    for (let row = stretch.startRow + 1; row < stretch.startRow + stretch.span; row += 1) splitBlockAt(col, row, isJoinableBlock);
+    const slots = rowsBetween(stretch.startRow, stretch.startRow + stretch.span).map((row) => taskAt(col, row));
+    if (slots.some((task) => !task || task.span !== 1)) return null;
+    const undos: (() => void)[] = [];
+    const undoAll = () => undos.reverse().forEach((undo) => undo());
+    let previousType = taskAt(col, stretch.startRow - 1)?.type;
+    let offset = 0;
+    for (let index = 0; index < count; index += 1) {
+      const length = Math.floor(stretch.span / count) + (index < stretch.span % count ? 1 : 0);
+      const stintRows = rowsBetween(stretch.startRow + offset, stretch.startRow + offset + length);
+      offset += length;
+      // What each slot is now (earlier stints may have changed under new ids).
+      const stintSlots = stintRows.map((row) => taskAt(col, row)!);
+      const rowsOf = (type: string) => stintSlots.filter((task) => task.type === type).length;
+      const nextType = index === count - 1 ? taskAt(col, stretch.startRow + stretch.span)?.type : undefined;
+      const choices = joinableMetas()
+        .filter(
+          (meta) =>
+            isQualified(meta, emp.id) &&
+            length >= meta.minConsecutiveSpan &&
+            (meta.maxConsecutiveSpan <= 0 || length <= meta.maxConsecutiveSpan) &&
+            meta.id !== previousType &&
+            meta.id !== nextType
+        )
+        .sort((a, b) => rowsOf(b.id) - rowsOf(a.id) || [...joinableIds].indexOf(a.id) - [...joinableIds].indexOf(b.id));
+      let placedType: string | null = null;
+      for (const meta of choices) {
+        const moves = stintSlots
+          .filter((task) => task.type !== meta.id)
+          .map((task) => ({ task, toCol: col, toRow: task.startRow, toType: meta.id }));
+        if (!moves.length) {
+          placedType = meta.id;
+          break;
+        }
+        // The stints either side aren't cut yet, so only the end result is judged on stint length.
+        const undo = applyMoves(moves, () => false);
+        if (undo) {
+          undos.push(undo);
+          placedType = meta.id;
+          break;
+        }
+      }
+      if (!placedType) {
+        undoAll();
+        return null;
+      }
+      previousType = placedType;
+    }
+    return undoAll;
+  };
+
+  /** Re-cuts every stretch of the person's floor time that holds a stint too short or too long. */
+  const recutColumn = (col: number) => {
+    const undos: (() => void)[] = [];
+    for (const stretch of floorStretchesIn(col)) {
+      const runs = runsIn(col).filter((run) => rangesOverlap(run, stretch));
+      const untidy = runs.some((run) => {
+        const meta = metaById.get(run.type);
+        return !!meta && (isShortRun(run) || (meta.maxConsecutiveSpan > 0 && run.span > meta.maxConsecutiveSpan));
+      });
+      if (!untidy) continue;
+      const undo = recutStretch(col, stretch);
+      if (undo) undos.push(undo);
+    }
+    return () => undos.reverse().forEach((undo) => undo());
+  };
+
+  /**
+   * Moves breaks and other short fixed blocks (with whatever sits against them,
+   * like admin after a break) a slot or two earlier or later, so the floor time
+   * between them splits into whole stints, within each task's shortest and
+   * longest time in one go; then re-cuts that floor time. Sometimes two have to
+   * move together (the morning break earlier and the afternoon one later). Kept
+   * only if every block still fits its rules and no task loses its place
+   * between others or its order.
+   */
+  const nudgeFixedBlocks = () => {
+    if (![...joinableIds].some((id) => (metaById.get(id)?.minConsecutiveSpan ?? 0) > 1)) return;
+    for (let round = 0; round < 3; round += 1) {
+      let improved = false;
+      for (const col of allCols) {
+        if (!runsIn(col).some(isShortRun)) continue;
+        for (const unit of nudgeUnitsIn(col)) {
+          const scoreBefore = stintScore();
+          const betweenBefore = betweenScore(allCols);
+          const orderBefore = startOrderScore();
+          const unsplittableBefore = unsplittableStretches(col);
+          const keepsRules = () => betweenScore(allCols) >= betweenBefore && startOrderScore() <= orderBefore;
+          const better = () => keepsRules() && stintScore() < scoreBefore;
+          // Better as it is, or once the floor time either side is re-cut.
+          const betterOnceRecut = () => {
+            if (better()) return true;
+            if (!keepsRules() || unsplittableStretches(col) >= unsplittableBefore) return false;
+            const undo = recutColumn(col);
+            if (better()) return true;
+            undo();
+            return false;
+          };
+          const movedOn = (shift: number) => (other: GridTask[]) =>
+            !other.some((task) => unit.some((mine) => mine.type === task.type && mine.startRow + shift === task.startRow));
+          const kept = NUDGE_SHIFTS.some((shift) =>
+            tryNudge(col, unit, shift, () => {
+              if (betterOnceRecut()) return true;
+              // No better on its own: try moving another group as well.
+              if (!keepsRules() || unsplittableStretches(col) > unsplittableBefore) return false;
+              return nudgeUnitsIn(col)
+                .filter(movedOn(shift))
+                .some((other) => NUDGE_SHIFTS.some((second) => tryNudge(col, other, second, betterOnceRecut)));
+            })
+          );
+          if (kept) {
+            improved = true;
+            break;
+          }
+        }
+      }
+      if (!improved) break;
+    }
+  };
+
+  /** Re-cuts each person's floor time into whole stints where that helps. */
+  const recutFloorTime = () => {
+    for (const col of allCols) {
+      if (!runsIn(col).some((run) => isShortRun(run))) continue;
+      const scoreBefore = stintScore();
+      const betweenBefore = betweenScore(allCols);
+      const undo = recutColumn(col);
+      if (stintScore() < scoreBefore && betweenScore(allCols) >= betweenBefore) continue;
+      undo();
+    }
+  };
+
   orderByShiftStart();
+  nudgeFixedBlocks();
+  recutFloorTime();
   joinShortStints();
 
   // ---- Report what couldn't be placed ----

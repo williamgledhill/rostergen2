@@ -87,6 +87,11 @@ export function sortSchoolTours<T extends Pick<SchoolTourEntry, "startTime" | "s
   return tours.sort((a, b) => a.startTime.localeCompare(b.startTime) || a.schoolName.localeCompare(b.schoolName));
 }
 
+/** "10:00 Hillside Primary (25 students)", or "10:00 (25 students)" when the school isn't named. */
+export function describeSchoolTour(tour: Pick<SchoolTourEntry, "startTime" | "schoolName" | "studentCount">, formatTime: (time: string) => string) {
+  return [formatTime(tour.startTime), tour.schoolName, `(${tour.studentCount} students)`].filter(Boolean).join(" ");
+}
+
 export function encodeSchoolToursAsTasks(schoolTours: SchoolTourEntry[]) {
   return schoolTours.map((tour, index) => ({
     id: tour.id || `school-tour-${index + 1}`,
@@ -124,7 +129,7 @@ export function splitGridTasksAndSchoolTours(input: unknown[]) {
     const startTime = String(task?.startTime ?? "").trim();
     const rosterDateId = String(task?.rosterDateId ?? "").trim();
     const studentCount = Number(task?.studentCount);
-    if (schoolName && startTime && rosterDateId && Number.isFinite(studentCount)) {
+    if (startTime && rosterDateId && Number.isFinite(studentCount)) {
       schoolTours.push({
         id: String(task?.id ?? `school-tour-${index + 1}`),
         rosterDateId,
