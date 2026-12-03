@@ -126,16 +126,22 @@ export function generateAutofillRoster(input: AutofillInput): AutofillResult {
   // is also built without them, and the version with the fewest problems is used
   // (then the one with fewest tours too close together, then the first).
   let best: ReturnType<typeof buildRoster> | null = null;
-  for (const options of CHOICE_PAIRING_OPTIONS) {
-    const attempt = buildRoster(input, options);
-    if (
-      !best ||
-      attempt.problems < best.problems ||
-      (attempt.problems === best.problems && attempt.closeTours < best.closeTours)
-    ) {
-      best = attempt;
+  // A stint left past its longest time in one go (when few people are free, as
+  // on a weekend) can often be avoided by starting people in a different order,
+  // so a couple more orders are tried when that happens.
+  for (const extra of [0, 1, 2]) {
+    if (extra > 0 && best!.longRows === 0) break;
+    for (const options of CHOICE_PAIRING_OPTIONS) {
+      const attempt = buildRoster({ ...input, variant: input.variant + extra }, options);
+      if (
+        !best ||
+        attempt.problems < best.problems ||
+        (attempt.problems === best.problems && attempt.closeTours < best.closeTours)
+      ) {
+        best = attempt;
+      }
+      if (!attempt.hasChoicePairs || (best.problems === 0 && best.closeTours === 0)) break;
     }
-    if (!attempt.hasChoicePairs || (best.problems === 0 && best.closeTours === 0)) break;
   }
   return best!.result;
 }
@@ -150,10 +156,10 @@ const CHOICE_PAIRING_OPTIONS: ChoicePairingOptions[] = [
 function buildRoster(
   input: AutofillInput,
   { keepRoom: keepChoiceRoom, moveToMakeRoom }: ChoicePairingOptions
-): { result: AutofillResult; problems: number; closeTours: number; hasChoicePairs: boolean } {
+): { result: AutofillResult; problems: number; closeTours: number; hasChoicePairs: boolean; longRows: number } {
   const { employees, people, templates, schoolTours, rosterDate, timeline, variant } = input;
   const { maxRowEx, rowFromTime, timeRangeForSpan } = timeline;
-  if (!employees.length) return { result: { tasks: [] }, problems: 0, closeTours: 0, hasChoicePairs: false };
+  if (!employees.length) return { result: { tasks: [] }, problems: 0, closeTours: 0, hasChoicePairs: false, longRows: 0 };
 
   const dayKey = DAY_KEYS_BY_WEEKDAY[rosterDate.getDay()];
   const board = new PlacementBoard(input.createId ?? defaultCreateId);
@@ -924,7 +930,7 @@ function buildRoster(
     board.addExisting({ ...task, employeeId: emp.id }, { templateId: task.type, empId: emp.id });
   }
 
-  if (!templatesToSchedule.length) return { result: { tasks: [...board.generated] }, problems: 0, closeTours: 0, hasChoicePairs: false };
+  if (!templatesToSchedule.length) return { result: { tasks: [...board.generated] }, problems: 0, closeTours: 0, hasChoicePairs: false, longRows: 0 };
 
   const unmetMinimums: string[] = [];
   const protectedTaskFailures: string[] = [];
@@ -2498,9 +2504,95 @@ function buildRoster(
     }
   };
 
+  /** Stints running past their task's longest time in one go, by person. */
+  const overLongRuns = () =>
+    allCols.flatMap((col) =>
+      runsIn(col).filter((run) => {
+        const meta = metaById.get(run.type);
+        // Only a longest time set on the task, not the default rotation for tasks without one.
+        return (
+          !!meta &&
+          joinableIds.has(run.type) &&
+          Number(meta.template.maxConsecutiveMinutes) > 0 &&
+          meta.maxConsecutiveSpan > 0 &&
+          run.span > meta.maxConsecutiveSpan
+        );
+      })
+    );
+
+  /**
+   * Breaks up any stint still past its longest time in one go (usually Front
+   * Desk, when few people are free to take over): a slot or two of it swaps
+   * with someone else's floor task at that time, or becomes another floor task
+   * if cover holds without it. A 15-minute piece is better than breaking the limit.
+   */
+  const breakLongStints = () => {
+    for (let round = 0; round < 4; round += 1) {
+      let improved = false;
+      for (const run of overLongRuns()) {
+        const meta = metaById.get(run.type)!;
+        const scoreBefore = stintScore();
+        const betweenBefore = betweenScore(allCols);
+        const better = () => stintScore() < scoreBefore && betweenScore(allCols) >= betweenBefore;
+        // Slices just past the limit first, then the rest of the stint.
+        const starts = rowsBetween(run.startRow, run.startRow + run.span).sort(
+          (a, b) =>
+            Math.abs(a - (run.startRow + meta.maxConsecutiveSpan)) - Math.abs(b - (run.startRow + meta.maxConsecutiveSpan)) || a - b
+        );
+        let done = false;
+        for (const span of [2, 1]) {
+          for (const startRow of starts) {
+            if (startRow + span > run.startRow + run.span) continue;
+            const range = { startRow, span };
+            const mine = movableBlocksIn(run.col, range, isJoinableBlock);
+            if (!mine) continue;
+            // Someone else takes the slice and gives theirs back.
+            for (const other of [...employees].sort(compareRotation)) {
+              const otherCol = colOf(other);
+              if (otherCol === run.col) continue;
+              const theirs = movableBlocksIn(otherCol, range, isJoinableBlock);
+              if (!theirs || theirs.some((block) => block.type === run.type)) continue;
+              const current = (task: GridTask) => board.column(task.col).find((entry) => entry.id === task.id) ?? task;
+              const swapped = trySwap(
+                [
+                  ...mine.map((task) => ({ task: current(task), toCol: otherCol, toRow: task.startRow })),
+                  ...theirs.map((task) => ({ task: current(task), toCol: run.col, toRow: task.startRow })),
+                ],
+                better
+              );
+              if (swapped) {
+                done = true;
+                break;
+              }
+            }
+            if (done) break;
+            // Or the slice becomes another floor task, if cover holds without it.
+            for (const type of joinableIds) {
+              if (type === run.type) continue;
+              const current = (task: GridTask) => board.column(task.col).find((entry) => entry.id === task.id) ?? task;
+              if (trySwap(mine.map((task) => ({ task: current(task), toCol: run.col, toRow: task.startRow, toType: type })), better)) {
+                done = true;
+                break;
+              }
+            }
+            if (done) break;
+          }
+          if (done) break;
+        }
+        if (done) {
+          improved = true;
+          break;
+        }
+      }
+      if (!improved) break;
+    }
+  };
+
   orderByShiftStart();
   nudgeFixedBlocks();
   recutFloorTime();
+  joinShortStints();
+  breakLongStints();
   joinShortStints();
 
   // ---- Report what couldn't be placed ----
@@ -2564,6 +2656,16 @@ function buildRoster(
   if (importedSchoolTourFailures.length) {
     messages.push(`Autofill could not place school tours: ${importedSchoolTourFailures.join(", ")}`);
   }
+  // Only left when nobody else was free to take over (like the desk on a short-staffed day).
+  const longRuns = overLongRuns();
+  const longRows = longRuns.reduce((sum, run) => sum + run.span - metaById.get(run.type)!.maxConsecutiveSpan, 0);
+  if (longRuns.length) {
+    messages.push(
+      `Longer than its longest time in one go, as nobody else was free to take over: ${longRuns
+        .map((run) => `${employeeByCol.get(run.col)!.name}, ${metaById.get(run.type)!.template.name} ${timeRangeForSpan(run.startRow, run.span)}`)
+        .join("; ")}`
+    );
+  }
 
   return {
     result: {
@@ -2571,8 +2673,11 @@ function buildRoster(
       notice: messages.length ? { title: "Autofill note", messages } : null,
     },
     // Anything left out counts as much as an hour without cover.
+    longRows: longRows,
     problems:
-      uncoveredRows + 4 * (unmetMinimums.length + leftOutBetween.length + protectedTaskFailures.length + importedSchoolTourFailures.length),
+      uncoveredRows +
+      longRows +
+      4 * (unmetMinimums.length + leftOutBetween.length + protectedTaskFailures.length + importedSchoolTourFailures.length),
     closeTours: employees.reduce((sum, emp) => {
       const tours = board
         .column(colOf(emp))

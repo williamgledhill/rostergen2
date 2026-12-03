@@ -1030,6 +1030,18 @@ describe("generateAutofillRoster", () => {
       }
     });
 
+    it("says so when nobody is free to take over before a stint's longest time", () => {
+      // One person must keep the desk manned all day, so the 30-minute limit can't hold.
+      const { tasks, notice } = run({
+        people: [person("1", "09:00", "11:00")],
+        templates: [template({ id: "desk", mustManned: true, ...stint })],
+      });
+      expect(rowsCoveredBy(tasks, "desk").size).toBe(8);
+      expect(notice?.messages).toContain(
+        "Longer than its longest time in one go, as nobody else was free to take over: Person 1, desk 09:00-11:00"
+      );
+    });
+
     it("only fills spare time with tasks switched on as floor tasks", () => {
       const people = [person("1"), person("2")];
       const { tasks } = run({
