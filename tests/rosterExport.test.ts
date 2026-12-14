@@ -28,28 +28,35 @@ async function readBack(overrides: Partial<RosterExportInput> = {}) {
 }
 
 describe("buildRosterWorkbook", () => {
-  it("puts names and hours across the top and half-hour times down the side", async () => {
+  it("puts names and hours across the top and 15-minute times down the side", async () => {
     const sheet = await readBack();
     expect(sheet.name).toBe("Wednesday 30 September");
     expect(sheet.getCell("C2").value).toBe("Claire & <Jo>");
     expect(sheet.getCell("C3").value).toBe("9:00-11:00");
-    expect(sheet.getCell("A4").value).toBe("9:00-9:30");
-    expect(sheet.getCell("A6").value).toBe("9:30-10:00");
-    expect(sheet.getCell("A5").isMerged).toBe(true);
+    expect(sheet.getCell("A4").value).toBe("9:00-9:15");
+    expect(sheet.getCell("A5").value).toBe("9:15-9:30");
+    expect(sheet.getCell("A5").isMerged).toBe(false);
   });
 
-  it("draws each task as a coloured, bordered block with its name at the top", async () => {
+  it("names and colours every cell of a task, with no merged cells", async () => {
     const sheet = await readBack();
-    const desk = sheet.getCell("C4");
-    expect(desk.value).toBe("Front Desk");
-    expect(sheet.getCell("C5").isMerged).toBe(true);
-    expect(desk.fill).toMatchObject({ pattern: "solid", fgColor: { argb: "FFFFFF00" } });
-    expect(desk.border?.top?.style).toBe("thin");
-    expect(desk.alignment?.vertical).toBe("top");
+    for (const ref of ["C4", "C5"]) {
+      const desk = sheet.getCell(ref);
+      expect(desk.value).toBe("Front Desk");
+      expect(desk.isMerged).toBe(false);
+      expect(desk.fill).toMatchObject({ pattern: "solid", fgColor: { argb: "FFFFFF00" } });
+      expect(desk.border?.top?.style).toBe("thin");
+    }
 
     expect(sheet.getCell("D8").value).toBe("Waiting for tour");
-    expect(sheet.getCell("D9").value).toBe("Public Tour");
-    expect(sheet.getCell("D9").fill).toMatchObject({ fgColor: { argb: "FF9DC3E6" } });
+    for (const ref of ["D9", "D10", "D11"]) {
+      expect(sheet.getCell(ref).value).toBe("Public Tour");
+      expect(sheet.getCell(ref).fill).toMatchObject({ fgColor: { argb: "FF9DC3E6" } });
+    }
+    // Only the heading and the notes underneath are merged.
+    for (let row = 2; row <= 11; row += 1) {
+      for (let col = 1; col <= 4; col += 1) expect(sheet.getCell(row, col).isMerged).toBe(false);
+    }
   });
 
   it("leaves time outside tasks blank and adds the school tour key underneath", async () => {

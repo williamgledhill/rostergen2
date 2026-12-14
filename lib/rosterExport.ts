@@ -60,8 +60,9 @@ function toArgb(color: string) {
 
 /**
  * Lays the roster out as a printable sheet: names and hours across the top,
- * half-hour times down the side, and each task as a bordered, coloured block
- * with its name at the top. Time outside someone's tasks stays blank.
+ * 15-minute times down the side, and each task's cells coloured and named.
+ * The grid has no merged cells, so it can be edited by hand. Time outside
+ * someone's tasks stays blank.
  */
 export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterExportInput) {
   const dayNotes = input.dayNotes ?? [];
@@ -109,16 +110,13 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
     style(hoursCell);
   });
 
-  // Half-hour labels where the day allows it, otherwise a single 15-minute slot.
-  for (let slot = 0; slot < slotCount; ) {
+  // One row per 15-minute slot, each its own cell (nothing merged), so the
+  // sheet is easy to edit by hand.
+  for (let slot = 0; slot < slotCount; slot += 1) {
     const startMin = dayStartMin + slot * SLOT_MINUTES;
-    const span = startMin % 30 === 0 && slot + 1 < slotCount ? 2 : 1;
-    const top = sheetRowForSlot(slot);
-    if (span > 1) sheet.mergeCells(top, 1, top + span - 1, 1);
-    const cell = sheet.getCell(top, 1);
-    cell.value = formatShortRange(startMin, startMin + span * SLOT_MINUTES);
+    const cell = sheet.getCell(sheetRowForSlot(slot), 1);
+    cell.value = formatShortRange(startMin, startMin + SLOT_MINUTES);
     style(cell);
-    slot += span;
   }
 
   const columnIndexByGridCol = new Map(columns.map((column, index) => [column.col, index]));
@@ -135,16 +133,16 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
       { rows: packingRows, label: "Packing up" },
     ].filter((segment) => segment.rows > 0);
 
+    // Every 15-minute cell of the block has the task's name and colour.
     let slot = firstSlot;
     for (const segment of segments) {
       const lastSlot = Math.min(slot + segment.rows, slotCount) - 1;
       if (lastSlot < slot) break;
-      const top = sheetRowForSlot(slot);
-      const bottom = sheetRowForSlot(lastSlot);
-      if (bottom > top) sheet.mergeCells(top, sheetCol, bottom, sheetCol);
-      const cell = sheet.getCell(top, sheetCol);
-      cell.value = segment.label;
-      style(cell, { fill, valign: "top" });
+      for (let each = slot; each <= lastSlot; each += 1) {
+        const cell = sheet.getCell(sheetRowForSlot(each), sheetCol);
+        cell.value = segment.label;
+        style(cell, { fill });
+      }
       slot += segment.rows;
     }
   }
