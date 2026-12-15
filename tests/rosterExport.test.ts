@@ -35,14 +35,23 @@ describe("buildRosterWorkbook", () => {
     expect(sheet.getCell("C3").value).toBe("9:00-11:00");
     expect(sheet.getCell("A4").value).toBe("9:00-9:30");
     expect(sheet.getCell("A6").value).toBe("9:30-10:00");
-    expect(sheet.getCell("A5").isMerged).toBe(true);
+    // Never merged, so staff can edit any cell.
+    expect(sheet.getCell("A5").isMerged).toBe(false);
+    expect(sheet.getCell("A5").value).toBeNull();
   });
 
   it("draws each position as one bordered, coloured block with its name once", async () => {
     const sheet = await readBack();
     const desk = sheet.getCell("C4");
     expect(desk.value).toBe("Front Desk");
-    expect(sheet.getCell("C5").isMerged).toBe(true);
+    const below = sheet.getCell("C5");
+    expect(below.isMerged).toBe(false);
+    expect(below.value).toBeNull();
+    // Same fill, border round the outside only, so it still reads as one block.
+    expect(below.fill).toMatchObject({ fgColor: { argb: "FFFFFF00" } });
+    expect(desk.border?.bottom).toBeUndefined();
+    expect(below.border?.top).toBeUndefined();
+    expect(below.border?.bottom?.style).toBe("thin");
     expect(desk.fill).toMatchObject({ pattern: "solid", fgColor: { argb: "FFFFFF00" } });
     expect(desk.border?.top?.style).toBe("thin");
     expect(desk.font?.bold).toBe(true);
@@ -59,9 +68,10 @@ describe("buildRosterWorkbook", () => {
     });
     expect(sheet.getCell("C4").value).toBe("Gallery");
     expect(sheet.getCell("C6").value).toBe("Gallery");
-    // Two blocks, not one merged hour.
-    expect((sheet.getCell("C5").master as ExcelJS.Cell).address).toBe("C4");
-    expect((sheet.getCell("C7").master as ExcelJS.Cell).address).toBe("C6");
+    // Two blocks: a line between them, nothing merged.
+    expect(sheet.getCell("C5").border?.bottom?.style).toBe("thin");
+    expect(sheet.getCell("C6").border?.top?.style).toBe("thin");
+    expect(sheet.getCell("C5").isMerged).toBe(false);
   });
 
   it("leaves time outside tasks blank and adds the school tour key underneath", async () => {

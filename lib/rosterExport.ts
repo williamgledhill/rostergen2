@@ -68,8 +68,9 @@ function toArgb(color: string) {
 /**
  * Lays the roster out like the printed roster: the day in a grey bar, names
  * and hours across the top, half-hour times down the side, and each position
- * as one bordered, coloured block with its name once. Back-to-back positions
- * stay separate blocks. Time outside someone's tasks stays blank.
+ * as one bordered, coloured block with its name once. Blocks are never
+ * merged, so every cell stays editable. Back-to-back positions stay separate
+ * blocks. Time outside someone's tasks stays blank.
  */
 export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterExportInput) {
   const dayNotes = input.dayNotes ?? [];
@@ -104,7 +105,11 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
     cell.border = thinBorder;
     if (options.fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: options.fill } };
   };
-  /** One block over rows top..bottom of a column: every cell styled (so the border goes all round), then merged. */
+  /**
+   * One block over rows top..bottom of a column, drawn with a border round the
+   * outside only so it reads as one block, but never merged: staff can type
+   * into any 15-minute cell in Excel. The label sits in the top cell.
+   */
   const block = (
     top: number,
     bottom: number,
@@ -112,8 +117,16 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
     value: string,
     options: { fill?: string | null; valign?: "top" | "middle"; size?: number } = {}
   ) => {
-    for (let row = top; row <= bottom; row += 1) style(sheet.getCell(row, col), options);
-    if (bottom > top) sheet.mergeCells(top, col, bottom, col);
+    for (let row = top; row <= bottom; row += 1) {
+      const cell = sheet.getCell(row, col);
+      style(cell, options);
+      cell.border = {
+        left: thinBorder.left,
+        right: thinBorder.right,
+        ...(row === top ? { top: thinBorder.top } : {}),
+        ...(row === bottom ? { bottom: thinBorder.bottom } : {}),
+      };
+    }
     sheet.getCell(top, col).value = value;
   };
 
