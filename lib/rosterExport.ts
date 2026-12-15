@@ -7,8 +7,9 @@ const INVALID_FILE_NAME_CHARS = /[<>:"/\\|?*]/g;
 const INVALID_SHEET_NAME_CHARS = /[:\\/?*\[\]]/g;
 const MAX_SHEET_NAME_LENGTH = 31;
 
-const FONT = { name: "Calibri", size: 11 };
-const LINE_COLOR = "FF7F7F7F";
+const FONT = { name: "Calibri", size: 12, bold: true };
+const LINE_COLOR = "FF000000";
+const TITLE_FILL = "FFD9D9D9";
 /** Column A holds times, B is a narrow gap, employees start at C. */
 const FIRST_EMPLOYEE_SHEET_COL = 3;
 
@@ -38,6 +39,12 @@ export type RosterExportInput = {
   colorForTask: (task: GridTask) => string;
   segmentsForTask: (task: GridTask) => TaskSegmentRows;
   waitingLabelForTask: (task: GridTask) => string;
+  /**
+   * The longest one position of this task lasts, in 15-minute rows (0 for no
+   * limit). A longer stretch, like an hour of Gallery, prints as separate
+   * positions so each one stands on its own.
+   */
+  positionRowsForTask?: (task: GridTask) => number;
   /** Small-print lines under the roster, such as the school tour key. */
   notes?: string[];
   /** The day's notes, one per line, printed under the roster. */
@@ -59,10 +66,10 @@ function toArgb(color: string) {
 }
 
 /**
- * Lays the roster out as a printable sheet: names and hours across the top,
- * 15-minute times down the side, and each task's cells coloured and named.
- * The grid has no merged cells, so it can be edited by hand. Time outside
- * someone's tasks stays blank.
+ * Lays the roster out like the printed roster: the day in a grey bar, names
+ * and hours across the top, half-hour times down the side, and each position
+ * as one bordered, coloured block with its name once. Back-to-back positions
+ * stay separate blocks. Time outside someone's tasks stays blank.
  */
 export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterExportInput) {
   const dayNotes = input.dayNotes ?? [];
@@ -77,46 +84,62 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
   const slotCount = Math.max(1, Math.ceil((dayEndMin - dayStartMin) / SLOT_MINUTES));
   const sheetRowForSlot = (slot: number) => HEADER_ROWS + 1 + slot;
 
-  sheet.getColumn(1).width = 13;
+  sheet.getColumn(1).width = 14;
   sheet.getColumn(2).width = 1.5;
   columns.forEach((_, index) => {
-    sheet.getColumn(FIRST_EMPLOYEE_SHEET_COL + index).width = 16;
+    sheet.getColumn(FIRST_EMPLOYEE_SHEET_COL + index).width = 18;
   });
   for (let row = 1; row <= sheetRowForSlot(slotCount - 1); row += 1) {
-    sheet.getRow(row).height = row === 1 ? 24 : row <= HEADER_ROWS ? 16 : 13.5;
+    sheet.getRow(row).height = row === 1 ? 22 : row <= HEADER_ROWS ? 20 : 18;
   }
 
   const lastSheetCol = Math.max(1, FIRST_EMPLOYEE_SHEET_COL + columns.length - 1);
-  sheet.mergeCells(1, 1, 1, lastSheetCol);
-  const heading = sheet.getCell(1, 1);
-  heading.value = input.title;
-  heading.font = { ...FONT, size: 16, bold: true };
-  heading.alignment = { horizontal: "left", vertical: "middle" };
 
-  const style = (cell: ExcelJS.Cell, options: { fill?: string | null; valign?: "top" | "middle"; size?: number } = {}) => {
+  const style = (
+    cell: ExcelJS.Cell,
+    options: { fill?: string | null; valign?: "top" | "middle"; size?: number } = {}
+  ) => {
     cell.font = { ...FONT, size: options.size ?? FONT.size };
     cell.alignment = { horizontal: "center", vertical: options.valign ?? "middle", wrapText: true };
     cell.border = thinBorder;
     if (options.fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: options.fill } };
   };
+  /** One block over rows top..bottom of a column: every cell styled (so the border goes all round), then merged. */
+  const block = (
+    top: number,
+    bottom: number,
+    col: number,
+    value: string,
+    options: { fill?: string | null; valign?: "top" | "middle"; size?: number } = {}
+  ) => {
+    for (let row = top; row <= bottom; row += 1) style(sheet.getCell(row, col), options);
+    if (bottom > top) sheet.mergeCells(top, col, bottom, col);
+    sheet.getCell(top, col).value = value;
+  };
+
+  for (let col = 1; col <= lastSheetCol; col += 1) {
+    if (col !== 2) style(sheet.getCell(1, col), { fill: TITLE_FILL, size: 14 });
+  }
+  sheet.mergeCells(1, 1, 1, lastSheetCol);
+  sheet.getCell(1, 1).value = input.title;
 
   columns.forEach((column, index) => {
     const sheetCol = FIRST_EMPLOYEE_SHEET_COL + index;
     const nameCell = sheet.getCell(titleRows + 1, sheetCol);
     nameCell.value = column.name;
-    style(nameCell);
+    style(nameCell, { size: 14 });
     const hoursCell = sheet.getCell(titleRows + 2, sheetCol);
     hoursCell.value = column.hoursLabel;
     style(hoursCell);
   });
 
-  // One row per 15-minute slot, each its own cell (nothing merged), so the
-  // sheet is easy to edit by hand.
-  for (let slot = 0; slot < slotCount; slot += 1) {
+  // Half-hour labels where the day allows it, otherwise a single 15-minute slot.
+  for (let slot = 0; slot < slotCount; ) {
     const startMin = dayStartMin + slot * SLOT_MINUTES;
-    const cell = sheet.getCell(sheetRowForSlot(slot), 1);
-    cell.value = formatShortRange(startMin, startMin + SLOT_MINUTES);
-    style(cell);
+    const span = startMin % 30 === 0 && slot + 1 < slotCount ? 2 : 1;
+    const top = sheetRowForSlot(slot);
+    block(top, top + span - 1, 1, formatShortRange(startMin, startMin + span * SLOT_MINUTES));
+    slot += span;
   }
 
   const columnIndexByGridCol = new Map(columns.map((column, index) => [column.col, index]));
@@ -127,22 +150,25 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
     const sheetCol = FIRST_EMPLOYEE_SHEET_COL + index;
     const fill = toArgb(input.colorForTask(task));
     const { waitingRows, mainRows, packingRows } = input.segmentsForTask(task);
+    // A stretch longer than one position (like an hour of Gallery) prints as separate positions.
+    const positionRows = input.positionRowsForTask?.(task) ?? 0;
+    const mainPieces: number[] = [];
+    if (positionRows > 0 && !waitingRows && !packingRows) {
+      for (let left = mainRows; left > 0; left -= positionRows) mainPieces.push(Math.min(positionRows, left));
+    } else {
+      mainPieces.push(mainRows);
+    }
     const segments = [
       { rows: waitingRows, label: input.waitingLabelForTask(task) },
-      { rows: mainRows, label: task.label },
+      ...mainPieces.map((rows) => ({ rows, label: task.label })),
       { rows: packingRows, label: "Packing up" },
     ].filter((segment) => segment.rows > 0);
 
-    // Every 15-minute cell of the block has the task's name and colour.
     let slot = firstSlot;
     for (const segment of segments) {
       const lastSlot = Math.min(slot + segment.rows, slotCount) - 1;
       if (lastSlot < slot) break;
-      for (let each = slot; each <= lastSlot; each += 1) {
-        const cell = sheet.getCell(sheetRowForSlot(each), sheetCol);
-        cell.value = segment.label;
-        style(cell, { fill });
-      }
+      block(sheetRowForSlot(slot), sheetRowForSlot(lastSlot), sheetCol, segment.label, { fill, valign: "top" });
       slot += segment.rows;
     }
   }
@@ -153,14 +179,14 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
     sheet.mergeCells(nextRow, 1, nextRow, lastSheetCol);
     const label = sheet.getCell(nextRow, 1);
     label.value = "Notes";
-    label.font = { ...FONT, bold: true };
+    label.font = { ...FONT };
     label.alignment = { horizontal: "left", vertical: "middle" };
     nextRow += 1;
     for (const note of dayNotes) {
       sheet.mergeCells(nextRow, 1, nextRow, lastSheetCol);
       const cell = sheet.getCell(nextRow, 1);
       cell.value = note;
-      cell.font = { ...FONT };
+      cell.font = { ...FONT, bold: false };
       cell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
       nextRow += 1;
     }
@@ -175,7 +201,7 @@ export function buildRosterWorksheet(workbook: ExcelJS.Workbook, input: RosterEx
       sheet.mergeCells(row, 1, row, lastCol);
       const cell = sheet.getCell(row, 1);
       cell.value = note;
-      cell.font = { ...FONT, size: 9, color: { argb: "FF4B5563" } };
+      cell.font = { ...FONT, bold: false, size: 10, color: { argb: "FF4B5563" } };
       cell.alignment = { horizontal: "left", vertical: "middle" };
     });
   }

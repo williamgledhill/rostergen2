@@ -896,6 +896,12 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
         colorForTask,
         segmentsForTask,
         waitingLabelForTask,
+        positionRowsForTask: (task) => {
+          const template = templateById.get(task.type);
+          // Only tasks without a set length, whose stretches can be split into positions.
+          if (!template || Number(template.durationMinutes) > 0) return 0;
+          return Math.max(0, Math.ceil((Number(template.maxConsecutiveMinutes) || 0) / 15));
+        },
         dayNotes: dayNotes?.trim() ? dayNotes.trim().split(/\r?\n/).filter((line) => line.trim()) : [],
         notes: sortSchoolTours([...schoolTours]).map(
           (tour, index) =>
@@ -907,7 +913,7 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
       console.error(error);
       notify({ tone: "error", title: "Couldn't export the roster", message: "Please try again." });
     }
-  }, [rosterDate, dayStartMin, dayEndMin, employeeCols, resolveEmployeeHours, tasks, schoolTours, colorForTask, segmentsForTask, waitingLabelForTask, notify, dayNotes]);
+  }, [rosterDate, dayStartMin, dayEndMin, employeeCols, resolveEmployeeHours, tasks, schoolTours, colorForTask, segmentsForTask, waitingLabelForTask, notify, dayNotes, templateById]);
 
   const syncPlannedTasks = useCallback(
     (items: PlannedTask[]) => {

@@ -28,35 +28,40 @@ async function readBack(overrides: Partial<RosterExportInput> = {}) {
 }
 
 describe("buildRosterWorkbook", () => {
-  it("puts names and hours across the top and 15-minute times down the side", async () => {
+  it("puts names and hours across the top and half-hour times down the side", async () => {
     const sheet = await readBack();
     expect(sheet.name).toBe("Wednesday 30 September");
     expect(sheet.getCell("C2").value).toBe("Claire & <Jo>");
     expect(sheet.getCell("C3").value).toBe("9:00-11:00");
-    expect(sheet.getCell("A4").value).toBe("9:00-9:15");
-    expect(sheet.getCell("A5").value).toBe("9:15-9:30");
-    expect(sheet.getCell("A5").isMerged).toBe(false);
+    expect(sheet.getCell("A4").value).toBe("9:00-9:30");
+    expect(sheet.getCell("A6").value).toBe("9:30-10:00");
+    expect(sheet.getCell("A5").isMerged).toBe(true);
   });
 
-  it("names and colours every cell of a task, with no merged cells", async () => {
+  it("draws each position as one bordered, coloured block with its name once", async () => {
     const sheet = await readBack();
-    for (const ref of ["C4", "C5"]) {
-      const desk = sheet.getCell(ref);
-      expect(desk.value).toBe("Front Desk");
-      expect(desk.isMerged).toBe(false);
-      expect(desk.fill).toMatchObject({ pattern: "solid", fgColor: { argb: "FFFFFF00" } });
-      expect(desk.border?.top?.style).toBe("thin");
-    }
+    const desk = sheet.getCell("C4");
+    expect(desk.value).toBe("Front Desk");
+    expect(sheet.getCell("C5").isMerged).toBe(true);
+    expect(desk.fill).toMatchObject({ pattern: "solid", fgColor: { argb: "FFFFFF00" } });
+    expect(desk.border?.top?.style).toBe("thin");
+    expect(desk.font?.bold).toBe(true);
 
     expect(sheet.getCell("D8").value).toBe("Waiting for tour");
-    for (const ref of ["D9", "D10", "D11"]) {
-      expect(sheet.getCell(ref).value).toBe("Public Tour");
-      expect(sheet.getCell(ref).fill).toMatchObject({ fgColor: { argb: "FF9DC3E6" } });
-    }
-    // Only the heading and the notes underneath are merged.
-    for (let row = 2; row <= 11; row += 1) {
-      for (let col = 1; col <= 4; col += 1) expect(sheet.getCell(row, col).isMerged).toBe(false);
-    }
+    expect(sheet.getCell("D9").value).toBe("Public Tour");
+    expect(sheet.getCell("D9").fill).toMatchObject({ fgColor: { argb: "FF9DC3E6" } });
+  });
+
+  it("prints a stretch longer than one position as separate positions", async () => {
+    const sheet = await readBack({
+      tasks: [{ id: "g", type: "gallery", label: "Gallery", col: 2, startRow: 2, span: 4 }],
+      positionRowsForTask: (task) => (task.type === "gallery" ? 2 : 0),
+    });
+    expect(sheet.getCell("C4").value).toBe("Gallery");
+    expect(sheet.getCell("C6").value).toBe("Gallery");
+    // Two blocks, not one merged hour.
+    expect((sheet.getCell("C5").master as ExcelJS.Cell).address).toBe("C4");
+    expect((sheet.getCell("C7").master as ExcelJS.Cell).address).toBe("C6");
   });
 
   it("leaves time outside tasks blank and adds the school tour key underneath", async () => {

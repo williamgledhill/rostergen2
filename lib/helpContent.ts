@@ -203,7 +203,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         id: "export",
         title: "Print or share a roster",
         body: [
-          text("Press **Export** to download the day as an Excel file, laid out like the printed roster, with the day and date as a heading and the day's notes at the bottom. Each 15-minute slot is its own cell with the task's name and colour, and nothing is merged, so you can edit cells or type in your own entries. Open it to print it or send it on."),
+          text("Press **Export** to download the day as an Excel file, laid out like the printed roster, with the day and date as a heading and the day's notes at the bottom. Each position is its own block with its name once, and back-to-back positions (like two turns on Gallery) stay separate blocks. Open it to print it or send it on."),
         ],
       },
     ],
