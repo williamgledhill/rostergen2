@@ -1042,6 +1042,35 @@ describe("generateAutofillRoster", () => {
       );
     });
 
+    it("shares the desk fairly and mixes positions up", () => {
+      const people = [person("1"), person("2"), person("3"), person("4"), person("5")];
+      const breaks = { durationMinutes: 15, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, maxConcurrentPerTimeslot: 2 };
+      const templates = [
+        template({ id: "morning", ...breaks, regularDayWindows: { Wed: { start: "10:15", end: "11:15" } } }),
+        template({ id: "afternoon", ...breaks, regularDayWindows: { Wed: { start: "14:15", end: "15:15" } } }),
+        template({ id: "desk", mustManned: true, ...stint }),
+        template({ id: "coin", ...stint }),
+        template({ id: "factory", ...stint }),
+        template({ id: "stories", ...stint }),
+      ];
+      let worstSpread = 0;
+      let repeats = 0;
+      for (const variant of VARIANTS) {
+        const { tasks } = run({ people, variant, templates });
+        const runs = stints(tasks, ["desk", "coin", "factory", "stories"]);
+        const deskRows = people.map((_, i) => runs.filter((r) => r.col === i + 2 && r.type === "desk").reduce((sum, r) => sum + r.span, 0));
+        worstSpread = Math.max(worstSpread, Math.max(...deskRows) - Math.min(...deskRows));
+        runs.forEach((r, index) => {
+          const last = runs.slice(0, index).reverse().find((earlier) => earlier.col === r.col && earlier.type === r.type);
+          if (last && r.start - (last.start + last.span) < 4) repeats += 1;
+        });
+      }
+      // Nobody does more than an hour of desk beyond anyone else.
+      expect(worstSpread).toBeLessThanOrEqual(4);
+      // Few people get the same position back within the hour (275 before mixing).
+      expect(repeats).toBeLessThan(120);
+    });
+
     it("only fills spare time with tasks switched on as floor tasks", () => {
       const people = [person("1"), person("2")];
       const { tasks } = run({

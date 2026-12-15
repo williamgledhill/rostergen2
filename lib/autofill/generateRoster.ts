@@ -2588,12 +2588,104 @@ function buildRoster(
     }
   };
 
+  // ---- Mixing: everyone gets a fair share of each position, without repeats ----
+
+  /** How far each person's time on each floor task is from a fair share for their hours, plus repeats. */
+  const REPEAT_GAP_ROWS = 4;
+  const mixScore = () => {
+    const rowsByCol = new Map<number, Map<string, number>>();
+    const floorRowsByCol = new Map<number, number>();
+    const totals = new Map<string, number>();
+    let repeats = 0;
+    for (const col of allCols) {
+      const byType = new Map<string, number>();
+      const runs = runsIn(col).filter((run) => joinableIds.has(run.type));
+      runs.forEach((run, index) => {
+        byType.set(run.type, (byType.get(run.type) ?? 0) + run.span);
+        totals.set(run.type, (totals.get(run.type) ?? 0) + run.span);
+        // The same position again within an hour of the last time.
+        const last = runs.slice(0, index).reverse().find((earlier) => earlier.type === run.type);
+        if (last && run.startRow - (last.startRow + last.span) < REPEAT_GAP_ROWS) repeats += 1;
+      });
+      rowsByCol.set(col, byType);
+      floorRowsByCol.set(col, runs.reduce((sum, run) => sum + run.span, 0));
+    }
+    const allFloorRows = [...floorRowsByCol.values()].reduce((sum, rows) => sum + rows, 0) || 1;
+    let unfair = 0;
+    for (const col of allCols) {
+      const share = (floorRowsByCol.get(col) ?? 0) / allFloorRows;
+      for (const [type, total] of totals) {
+        const diff = (rowsByCol.get(col)!.get(type) ?? 0) - total * share;
+        unfair += diff * diff;
+      }
+    }
+    return unfair + 6 * repeats;
+  };
+
+  /**
+   * Swaps floor positions between people at the same time, so each person gets
+   * a fair share of each one (Front Desk most of all) and nobody has the same
+   * position again within the hour. A swap is kept only if every block still
+   * fits its rules, cover holds, and no stint gets shorter or longer than its
+   * task allows.
+   */
+  const mixPositions = () => {
+    if (employees.length < 2) return;
+    for (let round = 0; round < 3; round += 1) {
+      let improved = false;
+      for (const col of allCols) {
+        for (const run of runsIn(col)) {
+          if (!joinableIds.has(run.type)) continue;
+          const mine = movableBlocksIn(col, run, isJoinableBlock);
+          if (!mine) continue;
+          const scoreBefore = mixScore();
+          const stintsBefore = stintScore();
+          const betweenBefore = betweenScore(allCols);
+          const better = () =>
+            stintScore() <= stintsBefore && betweenScore(allCols) >= betweenBefore && mixScore() < scoreBefore - 0.5;
+          let changed = false;
+          for (const other of [...employees].sort(compareRotation)) {
+            const otherCol = colOf(other);
+            if (otherCol === col) continue;
+            const theirs = movableBlocksIn(otherCol, run, isJoinableBlock);
+            if (!theirs || theirs.every((block) => block.type === run.type)) continue;
+            const current = (task: GridTask) => board.column(task.col).find((entry) => entry.id === task.id) ?? task;
+            const swapped = trySwap(
+              [
+                ...mine.map((task) => ({ task: current(task), toCol: otherCol, toRow: task.startRow })),
+                ...theirs.map((task) => ({ task: current(task), toCol: col, toRow: task.startRow })),
+              ],
+              better
+            );
+            if (swapped) {
+              changed = true;
+              break;
+            }
+          }
+          // Or this position becomes a different floor task, if cover and limits allow.
+          for (const type of joinableIds) {
+            if (type === run.type) continue;
+            const current = (task: GridTask) => board.column(task.col).find((entry) => entry.id === task.id) ?? task;
+            if (changed) break;
+            if (trySwap(mine.map((task) => ({ task: current(task), toCol: col, toRow: task.startRow, toType: type })), better)) {
+              changed = true;
+              break;
+            }
+          }
+          if (changed) improved = true;
+        }
+      }
+      if (!improved) break;
+    }
+  };
+
   orderByShiftStart();
   nudgeFixedBlocks();
   recutFloorTime();
   joinShortStints();
   breakLongStints();
   joinShortStints();
+  mixPositions();
 
   // ---- Report what couldn't be placed ----
 

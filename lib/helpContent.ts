@@ -103,7 +103,7 @@ export const HELP_SECTIONS: HelpSection[] = [
             "If there are school tours, import them first (see “Import school tours”).",
             "Press **Autofill**."
           ),
-          text("Autofill places every task and tour from their rules: set-time tours and briefings first, then must-be-manned cover, then spare time on floor tasks. It shares tours out evenly and keeps each person's tours apart where it can."),
+          text("Autofill places every task and tour from their rules: set-time tours and briefings first, then must-be-manned cover, then spare time on floor tasks. It shares tours out evenly and keeps each person's tours apart where it can. It also mixes people around: each person gets a fair share of Front Desk and the other floor positions, and the same position doesn't come round again within the hour where that can be avoided."),
           list(
             "Autofill **replaces every block that isn't locked**. Lock any block you want to keep first (see “Lock a block”).",
             "Press **Autofill** again for a different, equally good version.",
