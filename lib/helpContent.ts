@@ -103,7 +103,7 @@ export const HELP_SECTIONS: HelpSection[] = [
             "If there are school tours, import them first (see “Import school tours”).",
             "Press **Autofill**."
           ),
-          text("Autofill places every task and tour from their rules: set-time tours and briefings first, then must-be-manned cover, then spare time on floor tasks. It shares tours out evenly and keeps each person's tours apart where it can. It also mixes people around: each person gets a fair share of Front Desk and the other floor positions, and the same position doesn't come round again within the hour where that can be avoided."),
+          text("Autofill places every task and tour from their rules: set-time tours and briefings first, then must-be-manned cover, then spare time on floor tasks. It shares tours out evenly and keeps each person's tours apart where it can. It also mixes people around: each person gets a fair share of Front Desk and the other floor positions, and the same position doesn't come round again within the hour where that can be avoided. The **Mix** score beside the save status rates this out of 100% for any roster, whether made by hand or by Autofill. Higher is better. It looks only at floor time, so tours and breaks don't count against anyone."),
           list(
             "Autofill **replaces every block that isn't locked**. Lock any block you want to keep first (see “Lock a block”).",
             "Press **Autofill** again for a different, equally good version.",
@@ -370,7 +370,8 @@ export const HELP_SECTIONS: HelpSection[] = [
           list(
             "A task with set times, a per-person minimum, a task it goes with, or that everyone attends can't be a floor task: those rules decide when it happens.",
             "A task that's neither a floor task nor has any other rule saying when is only added by hand, or as a planned task for someone.",
-            "Floor tasks with a **Most people on it at once** limit are filled first, up to that number.",
+            "A floor task with **Aim for this many on it at once, when people are free** (such as 2 on Front Desk) is filled up to that number before any other floor task.",
+            "Floor tasks with a **Most people on it at once** limit are filled next, up to that number.",
             "Floor tasks without a limit take whatever spare time is left.",
             "People move on to another floor task after its **Ideal time in one go**."
           ),

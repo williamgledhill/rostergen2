@@ -104,6 +104,8 @@ model AppTaskTemplate {
   packingMinutes         Int      @default(0)
   limitPerDay            Int      @default(0)
   maxConcurrentPerTimeslot Int    @default(0)
+  /// How many people autofill aims to have on it at once when they are free (0 = no aim).
+  preferredConcurrentPerTimeslot Int @default(0)
   schoolTourImportTarget Boolean  @default(false)
   waitingCanBeCovered    Boolean  @default(false)
   pairedWithTaskId       String?

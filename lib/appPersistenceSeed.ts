@@ -205,6 +205,9 @@ async function seedTaskTemplatesIfNeeded() {
       maxConcurrentPerTimeslot: Number.isFinite(template.maxConcurrentPerTimeslot)
         ? Number(template.maxConcurrentPerTimeslot)
         : 0,
+      preferredConcurrentPerTimeslot: Number.isFinite(template.preferredConcurrentPerTimeslot)
+        ? Number(template.preferredConcurrentPerTimeslot)
+        : 0,
       schoolTourImportTarget: Boolean(template.schoolTourImportTarget),
       waitingCanBeCovered: Boolean(template.waitingCanBeCovered),
       pairedWithTaskId: template.pairedWithTaskId || null,

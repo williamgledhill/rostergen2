@@ -1071,6 +1071,28 @@ describe("generateAutofillRoster", () => {
       expect(repeats).toBeLessThan(120);
     });
 
+    it("aims for the desk's preferred number of people when they are free", () => {
+      const people = [person("1"), person("2"), person("3"), person("4")];
+      const breaks = { durationMinutes: 15, minPerEmployeePerDay: 1, maxPerEmployeePerDay: 1, maxConcurrentPerTimeslot: 2 };
+      const base = [
+        template({ id: "morning", ...breaks, regularDayWindows: { Wed: { start: "10:15", end: "11:15" } } }),
+        template({ id: "afternoon", ...breaks, regularDayWindows: { Wed: { start: "14:15", end: "15:15" } } }),
+        template({ id: "coin", ...stint }),
+        template({ id: "factory", ...stint }),
+        template({ id: "stories", ...stint }),
+      ];
+      const rowsWithTwo = (preferred: number) => {
+        const desk = template({ id: "desk", mustManned: true, floorTask: true, ...stint, preferredConcurrentPerTimeslot: preferred });
+        const { tasks } = run({ people, templates: [...base, desk] });
+        const counts = new Map<number, number>();
+        tasks.filter((t) => t.type === "desk").forEach((t) => {
+          for (let r = t.startRow; r < t.startRow + t.span; r += 1) counts.set(r, (counts.get(r) ?? 0) + 1);
+        });
+        return [...counts.values()].filter((count) => count >= 2).length;
+      };
+      expect(rowsWithTwo(2)).toBeGreaterThan(rowsWithTwo(0) + 8);
+    });
+
     it("only fills spare time with tasks switched on as floor tasks", () => {
       const people = [person("1"), person("2")];
       const { tasks } = run({

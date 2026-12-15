@@ -944,6 +944,13 @@ export default function TaskDetailClient({ id, initialTask }: { id: string; init
                 value={task.maxConcurrentPerTimeslot}
                 onChange={(value) => updateTask({ maxConcurrentPerTimeslot: value })}
               />
+              <CountRule
+                id="preferred-at-once"
+                label="Aim for this many on it at once, when people are free"
+                value={task.preferredConcurrentPerTimeslot}
+                placeholder="None"
+                onChange={(value) => updateTask({ preferredConcurrentPerTimeslot: value })}
+              />
             </div>
           </RuleGroup>
         </section>

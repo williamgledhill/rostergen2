@@ -58,6 +58,7 @@ function describeTask(task: TaskTemplate, nameById: Map<string, string>) {
   if ((task.minPerEmployeePerDay ?? 0) > 0) parts.push(`${task.minPerEmployeePerDay}× per person`);
   if (isFloorTemplate(task)) {
     parts.push("Floor task");
+    if ((task.preferredConcurrentPerTimeslot ?? 0) > 0) parts.push(`aim for ${task.preferredConcurrentPerTimeslot} at once`);
     if ((task.maxConcurrentPerTimeslot ?? 0) > 0) parts.push(`max ${task.maxConcurrentPerTimeslot} at once`);
     parts.push(`${(task.maxConsecutiveMinutes ?? 0) > 0 ? task.maxConsecutiveMinutes : 60} min in one go`);
   }

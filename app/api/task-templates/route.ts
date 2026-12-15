@@ -52,6 +52,7 @@ const updateTemplateSchema = z.object({
   packingMinutes: boundedNumberSchema.optional(),
   limitPerDay: boundedNumberSchema.optional(),
   maxConcurrentPerTimeslot: boundedNumberSchema.optional(),
+  preferredConcurrentPerTimeslot: boundedNumberSchema.optional(),
   schoolTourImportTarget: z.boolean().optional(),
   waitingCanBeCovered: z.boolean().optional(),
   pairedWithTaskId: z.string().max(200).optional(),

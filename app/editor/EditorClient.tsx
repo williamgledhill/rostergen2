@@ -136,6 +136,7 @@ export default function EditorClient({
   const [hoursTouched, setHoursTouched] = useState(false);
   const [saveState, setSaveState] = useState<AutosaveState>(initialSaveState);
   const [autofillNotice, setAutofillNotice] = useState<AutofillNotice | null>(null);
+  const [mixScore, setMixScore] = useState<number | null>(null);
 
   useEffect(() => {
     setHoursTouched(false);
@@ -217,8 +218,16 @@ export default function EditorClient({
       <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <h1 className="text-[24px] font-semibold leading-tight tracking-[-0.015em]">{dayLabel}</h1>
-          <div className="mt-2">
+          <div className="mt-2 flex flex-wrap items-center gap-3">
             <SaveStatus state={saveState} />
+            {mixScore !== null && (
+              <span
+                className="badge"
+                title="How well people are mixed across floor positions. Higher is better."
+              >
+                Mix {mixScore}%
+              </span>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -312,6 +321,7 @@ export default function EditorClient({
           initialSavedAt={initialRoster.savedAt}
           onSaveStateChange={setSaveState}
           onAutofillNoticeChange={setAutofillNotice}
+          onMixScoreChange={setMixScore}
           onRestoreDraftHours={handleRestoreDraftHours}
           people={people}
           templates={templates}

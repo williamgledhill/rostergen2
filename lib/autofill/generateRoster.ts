@@ -21,6 +21,7 @@ import {
 } from "@/lib/rosterTypes";
 import { SLOT_MINUTES, getTaskSegmentRows } from "@/lib/taskSegments";
 import { getBetweenTaskIds, getPairedTaskIds, isQualifiedFor, isTourTemplate, type TaskTemplate } from "@/lib/taskTemplates";
+import { mixScorePercent } from "@/lib/mixScore";
 import { PlacementBoard, rangesOverlap, type RowRange } from "./placementBoard";
 import { buildTemplateMeta, templateAppliesOnDay, windowEndAt, type RowWindow, type TemplateMeta } from "./templateMeta";
 
@@ -1568,6 +1569,8 @@ function buildRoster(
           capped,
           // They've only just started it: carry on until its shortest time in one go.
           belowMinimum: runSoFar > 0 && runSoFar < meta.minConsecutiveSpan,
+          // Fewer on it than its "aim for this many at once" setting.
+          belowAim: board.peakConcurrency(meta.id, { startRow: row, span: 1 }) < (meta.template.preferredConcurrentPerTimeslot ?? 0),
           load: capped ? board.peakConcurrency(meta.id, range) / meta.maxConcurrentPerTimeslot : 0,
           headcount: board.peakConcurrency(meta.id, range),
           repeatsPrevious: board.neighbours(col, range).prev?.type === meta.id,
@@ -1583,6 +1586,8 @@ function buildRoster(
     Number(b.belowMinimum) - Number(a.belowMinimum) ||
     // A slot too short for a task's shortest time in one go goes to a task without one (like Roam).
     Number(a.short) - Number(b.short) ||
+    // Fill a task up to the number it aims for (like 2 on Front Desk) before the rest.
+    Number(b.belowAim) - Number(a.belowAim) ||
     // Capped floor tasks with room come first; uncapped ones only soak up what's left.
     Number(a.capped === false) - Number(b.capped === false) ||
     a.load - b.load ||
@@ -2590,37 +2595,8 @@ function buildRoster(
 
   // ---- Mixing: everyone gets a fair share of each position, without repeats ----
 
-  /** How far each person's time on each floor task is from a fair share for their hours, plus repeats. */
-  const REPEAT_GAP_ROWS = 4;
-  const mixScore = () => {
-    const rowsByCol = new Map<number, Map<string, number>>();
-    const floorRowsByCol = new Map<number, number>();
-    const totals = new Map<string, number>();
-    let repeats = 0;
-    for (const col of allCols) {
-      const byType = new Map<string, number>();
-      const runs = runsIn(col).filter((run) => joinableIds.has(run.type));
-      runs.forEach((run, index) => {
-        byType.set(run.type, (byType.get(run.type) ?? 0) + run.span);
-        totals.set(run.type, (totals.get(run.type) ?? 0) + run.span);
-        // The same position again within an hour of the last time.
-        const last = runs.slice(0, index).reverse().find((earlier) => earlier.type === run.type);
-        if (last && run.startRow - (last.startRow + last.span) < REPEAT_GAP_ROWS) repeats += 1;
-      });
-      rowsByCol.set(col, byType);
-      floorRowsByCol.set(col, runs.reduce((sum, run) => sum + run.span, 0));
-    }
-    const allFloorRows = [...floorRowsByCol.values()].reduce((sum, rows) => sum + rows, 0) || 1;
-    let unfair = 0;
-    for (const col of allCols) {
-      const share = (floorRowsByCol.get(col) ?? 0) / allFloorRows;
-      for (const [type, total] of totals) {
-        const diff = (rowsByCol.get(col)!.get(type) ?? 0) - total * share;
-        unfair += diff * diff;
-      }
-    }
-    return unfair + 6 * repeats;
-  };
+  /** The roster's Mix score (see lib/mixScore), on the board as it stands. */
+  const mixScore = () => mixScorePercent(allCols.flatMap((col) => board.column(col)), templates) ?? 100;
 
   /**
    * Swaps floor positions between people at the same time, so each person gets
@@ -2642,7 +2618,7 @@ function buildRoster(
           const stintsBefore = stintScore();
           const betweenBefore = betweenScore(allCols);
           const better = () =>
-            stintScore() <= stintsBefore && betweenScore(allCols) >= betweenBefore && mixScore() < scoreBefore - 0.5;
+            stintScore() <= stintsBefore && betweenScore(allCols) >= betweenBefore && mixScore() > scoreBefore + 0.01;
           let changed = false;
           for (const other of [...employees].sort(compareRotation)) {
             const otherCol = colOf(other);

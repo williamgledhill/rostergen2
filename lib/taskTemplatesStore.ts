@@ -48,6 +48,9 @@ function applyDefaults(t: TaskTemplate): TaskTemplate {
   const maxConcurrentPerTimeslot = Number.isFinite(t.maxConcurrentPerTimeslot)
     ? Number(t.maxConcurrentPerTimeslot)
     : 0;
+  const preferredConcurrentPerTimeslot = Number.isFinite(t.preferredConcurrentPerTimeslot)
+    ? Math.max(0, Number(t.preferredConcurrentPerTimeslot))
+    : 0;
   const enabled = typeof t.enabled === "boolean" ? t.enabled : true;
   const schoolTourImportTarget =
     typeof t.schoolTourImportTarget === "boolean"
@@ -93,6 +96,7 @@ function applyDefaults(t: TaskTemplate): TaskTemplate {
     packingMinutes,
     limitPerDay,
     maxConcurrentPerTimeslot,
+    preferredConcurrentPerTimeslot,
     schoolTourImportTarget,
     waitingCanBeCovered,
     pairedWithTaskId: pairedWithTaskIds[0] ?? "",
@@ -143,6 +147,9 @@ export function toTemplateCreateInput(template: TaskTemplate) {
     limitPerDay: Number.isFinite(template.limitPerDay) ? Number(template.limitPerDay) : 0,
     maxConcurrentPerTimeslot: Number.isFinite(template.maxConcurrentPerTimeslot)
       ? Number(template.maxConcurrentPerTimeslot)
+      : 0,
+    preferredConcurrentPerTimeslot: Number.isFinite(template.preferredConcurrentPerTimeslot)
+      ? Number(template.preferredConcurrentPerTimeslot)
       : 0,
     schoolTourImportTarget: Boolean(template.schoolTourImportTarget),
     waitingCanBeCovered: Boolean(template.waitingCanBeCovered),
@@ -272,6 +279,7 @@ export function mapLegacyTemplate(record: any): TaskTemplate {
     packingMinutes: record.packingMinutes,
     limitPerDay: record.limitPerDay,
     maxConcurrentPerTimeslot: record.maxConcurrentPerTimeslot,
+    preferredConcurrentPerTimeslot: record.preferredConcurrentPerTimeslot ?? 0,
     schoolTourImportTarget: record.schoolTourImportTarget,
     waitingCanBeCovered: record.waitingCanBeCovered,
     pairedWithTaskId: record.pairedWithTaskId || "",
@@ -345,6 +353,7 @@ function mapTemplate(record: any): TaskTemplate {
     packingMinutes: record.packingMinutes,
     limitPerDay: record.limitPerDay,
     maxConcurrentPerTimeslot: record.maxConcurrentPerTimeslot,
+    preferredConcurrentPerTimeslot: record.preferredConcurrentPerTimeslot ?? 0,
     schoolTourImportTarget: record.schoolTourImportTarget,
     waitingCanBeCovered: record.waitingCanBeCovered,
     pairedWithTaskId: record.pairedWithTaskId || "",
@@ -452,6 +461,7 @@ export async function addTaskTemplate(input: {
       packingMinutes: 0,
       limitPerDay: 0,
       maxConcurrentPerTimeslot: 0,
+      preferredConcurrentPerTimeslot: 0,
       schoolTourImportTarget: false,
       waitingCanBeCovered: false,
       enabled: true,
@@ -522,6 +532,9 @@ export async function updateTaskTemplate(
         ...(input.limitPerDay !== undefined ? { limitPerDay: input.limitPerDay } : {}),
         ...(input.maxConcurrentPerTimeslot !== undefined
           ? { maxConcurrentPerTimeslot: input.maxConcurrentPerTimeslot }
+          : {}),
+        ...(input.preferredConcurrentPerTimeslot !== undefined
+          ? { preferredConcurrentPerTimeslot: input.preferredConcurrentPerTimeslot }
           : {}),
         ...(input.schoolTourImportTarget !== undefined
           ? { schoolTourImportTarget: input.schoolTourImportTarget }

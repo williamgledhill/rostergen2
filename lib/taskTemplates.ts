@@ -43,6 +43,8 @@ export type TaskTemplate = {
   packingMinutes?: number;
   limitPerDay?: number;
   maxConcurrentPerTimeslot?: number;
+  /** How many people autofill aims to have on it at once when people are free. 0 means no aim. */
+  preferredConcurrentPerTimeslot?: number;
   schoolTourImportTarget?: boolean;
   /** People autofill may give this to. Empty means anyone can do it. */
   qualifiedPersonIds?: string[];

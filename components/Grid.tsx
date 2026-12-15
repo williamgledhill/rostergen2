@@ -8,6 +8,7 @@ import SchoolTourList from "@/components/roster/SchoolTourList";
 import TaskPickerDialog from "@/components/roster/TaskPickerDialog";
 import { useFeedback } from "@/components/ui/Feedback";
 import { generateAutofillRoster } from "@/lib/autofill/generateRoster";
+import { mixScorePercent } from "@/lib/mixScore";
 import { AutosaveState, readDraftRecord, writeDraftRecord } from "@/lib/clientDrafts";
 import { formatFullDay, parseLocalId } from "@/lib/dateUtils";
 import { buildEditorDraftStorageKey } from "@/lib/editorPersistence";
@@ -133,6 +134,8 @@ type GridProps = {
   onSaveStateChange?: (state: RosterSaveState) => void;
   onAutofillNoticeChange?: (notice: AutofillNotice | null) => void;
   onRestoreDraftHours?: (hours: { start: string; end: string }) => void;
+  /** The roster's Mix score (0–100, higher is better), or null with no floor time. */
+  onMixScoreChange?: (score: number | null) => void;
   /** Index into ROSTER_ZOOM_LEVELS. */
   zoom?: number;
   /** The day's notes, printed at the bottom of the export. */
@@ -154,6 +157,7 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
     onSaveStateChange,
     onAutofillNoticeChange,
     onRestoreDraftHours,
+    onMixScoreChange,
     zoom = DEFAULT_ROSTER_ZOOM,
     dayNotes,
   },
@@ -180,6 +184,10 @@ const Grid = forwardRef<GridHandle, GridProps>(function Grid(
   const [taskPickerSlot, setTaskPickerSlot] = useState<null | { col: number; row: number }>(null);
   const [employeePickerOpen, setEmployeePickerOpen] = useState(false);
   const [templates, setTemplates] = useState<TaskTemplate[]>(initialTemplates);
+  const mixScore = useMemo(() => mixScorePercent(tasks, templates), [tasks, templates]);
+  useEffect(() => {
+    onMixScoreChange?.(mixScore === null ? null : Math.round(mixScore));
+  }, [mixScore, onMixScoreChange]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
